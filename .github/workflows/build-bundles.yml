@@ -1,0 +1,47 @@
+name: Build desktop bundles
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }} bundle
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: TidyLocal-windows
+          - os: macos-latest
+            artifact: TidyLocal-macos
+          - os: ubuntu-latest
+            artifact: TidyLocal-linux
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install build dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Build bundle
+        run: python -m PyInstaller --clean --noconfirm TidyLocal.spec
+      - name: Archive bundle
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "${{ matrix.artifact }}.zip" dist/TidyLocal
+          else
+            tar -czf "${{ matrix.artifact }}.tar.gz" -C dist TidyLocal
+          fi
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact }}.zip
+            ${{ matrix.artifact }}.tar.gz
