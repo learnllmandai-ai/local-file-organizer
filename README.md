@@ -2,6 +2,8 @@
 
 TidyLocal is a cross-platform Streamlit dashboard paired with a local Python file service. The browser is only the interface; `file_service.py` owns all filesystem access and requires explicit approved roots before scanning or changing anything.
 
+The desktop launcher bundles the dashboard and local file service into one app process. It binds only to `127.0.0.1`, opens a browser window automatically, and does not expose files to the internet.
+
 ## What is implemented
 
 - Explicit folder approval and approval-boundary path validation.
@@ -32,6 +34,18 @@ streamlit run streamlit_app.py
 
 Open the local URL shown by Streamlit. Start with a disposable test folder. Type its path, click **Approve folder**, then scan.
 
+## Build the one-app desktop bundle
+
+The repository includes a PyInstaller one-folder build. On Windows:
+
+```powershell
+.\build_windows.ps1
+```
+
+Then launch `dist\TidyLocal\TidyLocal.exe`. The launcher starts the embedded local dashboard and opens it in your browser. Build the same source separately on macOS or Linux using the included `TidyLocal.spec` and that platform's Python environment; PyInstaller builds are platform-specific.
+
+For all three operating systems, push a version tag such as `v0.1.0` to GitHub. The workflow in `.github/workflows/build-bundles.yml` builds Windows, macOS, and Linux artifacts in parallel and stores them as downloadable workflow artifacts.
+
 ## Test
 
 ```bash
@@ -43,6 +57,8 @@ Tests create temporary sample folders only. They do not touch system folders or 
 ## Known limitations
 
 - Folder selection currently uses a path field because Streamlit has no portable native directory picker.
+- The packaged desktop bundle is currently built with PyInstaller; signed installers and automatic updates are future work.
+- GitHub Actions artifacts are unsigned; users may see an operating-system warning until signed installers are added.
 - Scheduling, file watchers, desktop notifications, content previews, OS-specific permission dialogs, and database-backed multi-user persistence are not included.
 - Creation time uses the best available platform metadata; last-access time can be disabled or coarse-grained by the operating system.
 - The prototype is intentionally conservative: it does not delete files and does not overwrite existing destinations.
