@@ -1,6 +1,8 @@
 # PyInstaller one-folder build for the local desktop app.
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+
 project = Path.cwd().resolve()
 
 a = Analysis(
@@ -11,8 +13,8 @@ a = Analysis(
         (str(project / "streamlit_app.py"), "."),
         (str(project / "file_service.py"), "."),
         (str(project / ".streamlit"), ".streamlit"),
-    ],
-    hiddenimports=["streamlit.web.bootstrap"],
+    ] + collect_data_files("streamlit") + copy_metadata("streamlit"),
+    hiddenimports=collect_submodules("streamlit") + ["streamlit.web.bootstrap"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
