@@ -65,7 +65,7 @@ def test_open_browser_can_use_redirect_hostname(monkeypatch):
 def test_main_starts_local_streamlit_and_schedules_browser(monkeypatch):
     calls = {}
     for name in OAUTH_ENV_FIELDS:
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "")
 
     class FakeTimer:
         def __init__(self, delay, function, args):

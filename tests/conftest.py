@@ -3,6 +3,13 @@ from pathlib import Path
 import pytest
 
 from file_service import FileService
+from oauth_config import OAUTH_ENV_FIELDS
+
+
+@pytest.fixture(autouse=True)
+def isolate_oauth_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in OAUTH_ENV_FIELDS:
+        monkeypatch.setenv(name, "")
 
 
 @pytest.fixture

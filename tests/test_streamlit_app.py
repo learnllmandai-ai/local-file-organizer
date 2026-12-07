@@ -315,6 +315,21 @@ def test_activity_page_undoes_completed_changes(workspace):
     assert result["event"]["id"] == service.history()[1]["id"]
 
 
+def test_display_mode_and_workspace_metrics_are_only_in_settings(workspace):
+    app = build_app(workspace, "Overview")
+
+    assert not app.sidebar.segmented_control
+    assert not app.sidebar.metric
+
+    app.radio[0].set_value("Settings").run()
+
+    assert not app.exception
+    assert not app.sidebar.segmented_control
+    assert not app.sidebar.metric
+    assert any(widget.label == "Display mode" for widget in app.main.segmented_control)
+    assert {metric.label for metric in app.main.metric} >= {"Approved", "Indexed"}
+
+
 def test_settings_updates_theme_and_removes_folder_approval(workspace):
     service, _ = workspace
     app = build_app(workspace, "Settings")

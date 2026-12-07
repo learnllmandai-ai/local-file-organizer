@@ -116,6 +116,8 @@ def apply_theme_css(mode: str) -> None:
         --tl-bg: #0e1117;
         --tl-surface: rgba(255, 255, 255, 0.04);
         --tl-border: rgba(255, 255, 255, 0.14);
+        --tl-panel-bg: #111827;
+        --tl-panel-border: #60a5fa;
         --tl-text: #f3f4f6;
         --tl-muted: rgba(243, 244, 246, 0.72);
         --tl-hero-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(59, 130, 246, 0.12));
@@ -126,6 +128,8 @@ def apply_theme_css(mode: str) -> None:
         --tl-bg: #f8fafc;
         --tl-surface: rgba(15, 23, 42, 0.03);
         --tl-border: rgba(15, 23, 42, 0.14);
+        --tl-panel-bg: #ffffff;
+        --tl-panel-border: #2563eb;
         --tl-text: #0f172a;
         --tl-muted: rgba(15, 23, 42, 0.70);
         --tl-hero-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(59, 130, 246, 0.10));
@@ -135,19 +139,56 @@ def apply_theme_css(mode: str) -> None:
         theme_vars = """
         --tl-surface: rgba(128, 128, 128, 0.05);
         --tl-border: rgba(128, 128, 128, 0.22);
+        --tl-panel-bg: transparent;
+        --tl-panel-border: var(--tl-border);
         --tl-text: inherit;
         --tl-muted: inherit;
         --tl-hero-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.10), rgba(59, 130, 246, 0.08));
         """
         app_bg = ""
 
-    st.markdown(
+    st.html(
         f"""
         <style>
         :root {{
             {theme_vars}
         }}
         {app_bg}
+        header {{
+            background-color: var(--tl-bg) !important;
+        }}
+        section:has(.st-key-sidebar_panel) {{
+            background-color: var(--tl-bg);
+            color: var(--tl-text);
+        }}
+        .st-key-sidebar_panel {{
+            background: var(--tl-panel-bg);
+            color: var(--tl-text);
+            border: 2px solid var(--tl-panel-border);
+            border-radius: 1rem;
+            padding: 0.8rem;
+        }}
+        .st-key-sidebar_panel [role="radiogroup"] p {{
+            color: var(--tl-text);
+        }}
+        .st-key-settings_theme_mode button {{
+            background: var(--tl-surface);
+            border-color: var(--tl-border);
+            color: var(--tl-text);
+        }}
+        .st-key-settings_theme_mode button[aria-checked="true"] {{
+            background: #2563eb;
+            color: #ffffff;
+        }}
+        .st-key-settings_theme_mode button p {{
+            color: inherit;
+        }}
+        main h1, main h2, main h3, main h4, main p, main label {{
+            color: var(--tl-text) !important;
+        }}
+        main [role="status"] p {{
+            color: #0f172a !important;
+        }}
         .block-container {{
             padding-top: 1.6rem;
             padding-bottom: 2.5rem;
@@ -236,8 +277,7 @@ def apply_theme_css(mode: str) -> None:
             opacity: 0.9;
         }}
         </style>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 
@@ -427,42 +467,34 @@ NAV_PAGES = [
     "Settings",
 ]
 
+
 with st.sidebar:
-    st.markdown("### :material/folder_managed: TidyLocal")
-    st.caption("Local-first desktop file organizer")
+    with st.container(key="sidebar_panel"):
+        st.markdown("### :material/folder_managed: TidyLocal")
+        st.caption("Local-first desktop file organizer")
+        st.divider()
+        st.caption("WORKSPACE")
 
-    current_index = (
-        NAV_PAGES.index(st.session_state.page)
-        if st.session_state.page in NAV_PAGES
-        else 0
-    )
-    selected_page = st.radio(
-        "Navigate",
-        NAV_PAGES,
-        index=current_index,
-        label_visibility="collapsed",
-    )
-    if selected_page != st.session_state.page:
-        st.session_state.page = selected_page
-        st.rerun()
+        current_index = (
+            NAV_PAGES.index(st.session_state.page)
+            if st.session_state.page in NAV_PAGES
+            else 0
+        )
+        selected_page = st.radio(
+            "Navigate",
+            NAV_PAGES,
+            index=current_index,
+            label_visibility="collapsed",
+        )
+        if selected_page != st.session_state.page:
+            st.session_state.page = selected_page
+            st.rerun()
 
-    st.divider()
-    theme_choice = st.segmented_control(
-        "Display mode",
-        ["Auto", "Light", "Dark"],
-        default=st.session_state.theme_mode,
-        key="sidebar_theme_mode",
-        on_change=update_theme_mode,
-        args=("sidebar_theme_mode",),
-    )
-
-    c_a, c_b = st.columns(2)
-    c_a.metric("Approved", len(service.approved))
-    c_b.metric("Indexed", len(st.session_state.records))
-    st.badge("Dry-run protected", icon=":material/shield:", color="green")
-    if st.session_state.last_scan_at:
-        st.caption(f"Last scan · {st.session_state.last_scan_at}")
-    st.caption("100% local. Files never leave your computer.")
+        st.divider()
+        st.badge("Dry-run protected", icon=":material/shield:", color="green")
+        if st.session_state.last_scan_at:
+            st.caption(f"Last scan · {st.session_state.last_scan_at}")
+        st.caption("100% local. Files never leave your computer.")
 
 
 # ---------------------------------------------------------------------------
@@ -1151,7 +1183,7 @@ def activity() -> None:
 def settings() -> None:
     st.title("Settings and privacy")
     st.subheader("Appearance")
-    new_theme = st.segmented_control(
+    st.segmented_control(
         "Display mode",
         ["Auto", "Light", "Dark"],
         default=st.session_state.theme_mode,
@@ -1159,6 +1191,11 @@ def settings() -> None:
         on_change=update_theme_mode,
         args=("settings_theme_mode",),
     )
+
+    st.subheader("Workspace status")
+    approved_column, indexed_column = st.columns(2)
+    approved_column.metric("Approved", len(service.approved))
+    indexed_column.metric("Indexed", len(st.session_state.records))
 
     st.subheader("OAuth environment")
     oauth_status = oauth_field_status()

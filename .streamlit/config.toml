@@ -42,11 +42,11 @@ borderColor = "#CBD5E1"
 chartCategoricalColors = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#DC2626", "#0891B2", "#DB2777"]
 
 [theme.light.sidebar]
-backgroundColor = "#0F172A"
-secondaryBackgroundColor = "#1E293B"
-textColor = "#F8FAFC"
-linkColor = "#93C5FD"
-borderColor = "#334155"
+backgroundColor = "#F1F5F9"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0F172A"
+linkColor = "#1D4ED8"
+borderColor = "#CBD5E1"
 primaryColor = "#2563EB"
-codeBackgroundColor = "#1E293B"
-codeTextColor = "#F8FAFC"
+codeBackgroundColor = "#E2E8F0"
+codeTextColor = "#0F172A"
