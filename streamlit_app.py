@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -8,6 +9,25 @@ import pandas as pd
 import streamlit as st
 
 from file_service import CATEGORIES, FileRecord, FileService
+from oauth_config import (
+    OAUTH_ENV_FIELDS,
+    OAUTH_REQUIRED_FIELDS,
+    configure_streamlit_secrets,
+    load_oauth_environment,
+    missing_oauth_fields,
+    oauth_enabled,
+    oauth_redirect_target,
+    oauth_field_status,
+)
+
+
+APP_DIR = (
+    Path(sys.executable).resolve().parent
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent
+)
+ENV_FILE = APP_DIR / ".env"
+load_oauth_environment(ENV_FILE)
 
 
 st.set_page_config(
@@ -16,6 +36,59 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+
+def enforce_oidc_login() -> None:
+    if not oauth_enabled():
+        return
+
+    missing = missing_oauth_fields()
+    if missing:
+        st.error(
+            "Google sign-in is enabled, but these .env settings are missing: "
+            + ", ".join(missing)
+        )
+        st.stop()
+
+    try:
+        configure_streamlit_secrets()
+    except ValueError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    redirect_target = oauth_redirect_target()
+    running_port = st.get_option("server.port")
+    if redirect_target and running_port != redirect_target[1]:
+        st.error(
+            f"OAUTH_REDIRECT_URI uses port {redirect_target[1]}, but Streamlit is "
+            f"running on port {running_port}. Start with `python desktop_launcher.py` "
+            "or update the Google redirect URI and .env together."
+        )
+        st.stop()
+
+    try:
+        st.secrets["auth"]
+    except (FileNotFoundError, KeyError):
+        st.error(
+            "Streamlit could not load the OIDC settings generated from .env. "
+            "Check the OAuth values and restart TidyLocal."
+        )
+        st.stop()
+
+    if not st.user.is_logged_in:
+        st.title("Sign in to TidyLocal")
+        st.write("Continue with your Google account to open your local workspace.")
+        if st.button("Continue with Google", type="primary", icon=":material/login:"):
+            st.login()
+        st.stop()
+
+    identity = st.user.get("email") or st.user.get("name") or "Google account"
+    st.sidebar.caption(f"Signed in as {identity}")
+    if st.sidebar.button("Sign out", key="oauth_sign_out"):
+        st.logout()
+
+
+enforce_oidc_login()
 
 # ---------------------------------------------------------------------------
 # Session state initialization
@@ -26,6 +99,7 @@ st.session_state.setdefault("onboarding_done", False)
 st.session_state.setdefault("onboarding_step", 1)
 st.session_state.setdefault("theme_mode", "Auto")
 st.session_state.setdefault("human_suggestions", [])
+st.session_state.setdefault("last_scan_at", None)
 st.session_state.setdefault(
     "page",
     "Onboarding" if not st.session_state["onboarding_done"] else "Overview",
@@ -106,7 +180,7 @@ def apply_theme_css(mode: str) -> None:
             font-weight: 600;
             border: 1px solid rgba(16, 185, 129, 0.35);
             background: rgba(16, 185, 129, 0.12);
-            color: #10b981;
+            color: var(--tl-text);
             margin-bottom: 0.6rem;
         }}
         .tl-card {{
@@ -186,23 +260,6 @@ CATEGORY_ICONS = {
     "Other": "📁",
 }
 
-TEXT_PREVIEW_EXTS = {
-    ".txt",
-    ".md",
-    ".json",
-    ".csv",
-    ".py",
-    ".log",
-    ".yaml",
-    ".yml",
-    ".toml",
-    ".ini",
-    ".html",
-    ".css",
-    ".js",
-}
-
-
 def format_size(num_bytes: int | float) -> str:
     size = float(num_bytes or 0)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -247,15 +304,13 @@ def records_df(records: list[FileRecord]) -> pd.DataFrame:
     return pd.DataFrame([r.__dict__ for r in records])
 
 
-def read_safe_preview(file_path: str, max_bytes: int = 4096) -> str | None:
-    p = Path(file_path)
-    if p.suffix.lower() not in TEXT_PREVIEW_EXTS or not p.is_file():
-        return None
-    try:
-        with p.open("r", encoding="utf-8", errors="replace") as fh:
-            return fh.read(max_bytes)
-    except OSError:
-        return None
+def scan_approved_folders() -> list[FileRecord]:
+    records = service.scan()
+    st.session_state.records = records
+    st.session_state.last_scan_at = datetime.now().astimezone().strftime(
+        "%Y-%m-%d %H:%M"
+    )
+    return records
 
 
 def build_markdown_summary(df: pd.DataFrame, approved_roots: list) -> str:
@@ -352,6 +407,12 @@ def go_to(page_name: str) -> None:
     st.rerun()
 
 
+def update_theme_mode(widget_key: str) -> None:
+    theme_mode = st.session_state[widget_key]
+    if theme_mode in {"Auto", "Light", "Dark"}:
+        st.session_state.theme_mode = theme_mode
+
+
 # ---------------------------------------------------------------------------
 # Sidebar
 # ---------------------------------------------------------------------------
@@ -391,15 +452,16 @@ with st.sidebar:
         ["Auto", "Light", "Dark"],
         default=st.session_state.theme_mode,
         key="sidebar_theme_mode",
+        on_change=update_theme_mode,
+        args=("sidebar_theme_mode",),
     )
-    if theme_choice and theme_choice != st.session_state.theme_mode:
-        st.session_state.theme_mode = theme_choice
-        st.rerun()
 
     c_a, c_b = st.columns(2)
     c_a.metric("Approved", len(service.approved))
     c_b.metric("Indexed", len(st.session_state.records))
     st.badge("Dry-run protected", icon=":material/shield:", color="green")
+    if st.session_state.last_scan_at:
+        st.caption(f"Last scan · {st.session_state.last_scan_at}")
     st.caption("100% local. Files never leave your computer.")
 
 
@@ -413,13 +475,20 @@ def scan_panel() -> None:
             "Add a folder to the scan boundary. TidyLocal only inspects folders you explicitly approve."
         )
         folder = st.text_input(
-            "Folder path",
+            "Folder path (required)",
             placeholder="C:\\Users\\you\\Documents or /Users/you/Documents",
             key="folder_path",
         )
+        st.caption("Enter a folder path to enable approval.")
         c1, c2 = st.columns(2)
         with c1:
-            if st.button("Approve folder", type="primary", icon=":material/add:", use_container_width=True):
+            if st.button(
+                "Approve folder",
+                type="primary",
+                icon=":material/add:",
+                disabled=not folder.strip(),
+                width="stretch",
+            ):
                 try:
                     approved = service.approve_folder(folder)
                     st.success(f"Approved {approved}")
@@ -430,10 +499,10 @@ def scan_panel() -> None:
                 "Scan approved folders",
                 icon=":material/search:",
                 disabled=not service.approved,
-                use_container_width=True,
+                width="stretch",
             ):
                 with st.spinner("Scanning approved folders…"):
-                    st.session_state.records = service.scan()
+                    scan_approved_folders()
                 st.toast(f"Scanned {len(st.session_state.records)} files")
         if service.approved:
             st.caption("Approved roots: " + "  ·  ".join(f"`{path}`" for path in service.approved))
@@ -503,9 +572,18 @@ def onboarding() -> None:
                 unsafe_allow_html=True,
             )
 
+        with st.expander("Optional OAuth environment setup", icon=":material/key:"):
+            oauth_status = oauth_field_status()
+            populated = sum(oauth_status.values())
+            st.caption(
+                f"{populated} of {len(OAUTH_ENV_FIELDS)} OAuth settings are present in the local .env file."
+            )
+            st.code(".env", language="text")
+            st.info("Google sign-in is controlled by OAUTH_ENABLED in the local .env file.")
+
         b1, b2 = st.columns([1, 5])
         with b1:
-            if st.button("Get started →", type="primary", use_container_width=True):
+            if st.button("Get started →", type="primary", width="stretch"):
                 st.session_state.onboarding_step = 2
                 st.rerun()
         with b2:
@@ -527,22 +605,29 @@ def onboarding() -> None:
             qcols = st.columns(len(existing_quick))
             for col, candidate in zip(qcols, existing_quick):
                 with col:
-                    if st.button(f"📁 {candidate.name}", key=f"quick-{candidate}", use_container_width=True):
+                    if st.button(f"📁 {candidate.name}", key=f"quick-{candidate}", width="stretch"):
                         st.session_state.onboarding_folder = str(candidate)
 
         folder_input = st.text_input(
-            "Folder path",
+            "Folder path (required)",
             key="onboarding_folder",
             placeholder="C:\\Users\\you\\Downloads or /Users/you/Downloads",
         )
+        st.caption("Enter a folder path to enable approval and scanning.")
 
         a1, a2 = st.columns(2)
         with a1:
-            if st.button("Approve & Scan Folder", type="primary", icon=":material/search:", use_container_width=True):
+            if st.button(
+                "Approve & Scan Folder",
+                type="primary",
+                icon=":material/search:",
+                disabled=not folder_input.strip(),
+                width="stretch",
+            ):
                 try:
                     approved = service.approve_folder(folder_input)
                     with st.spinner("Scanning folder…"):
-                        st.session_state.records = service.scan()
+                        scan_approved_folders()
                     st.success(f"Approved {approved} · Found {len(st.session_state.records)} files")
                 except (ValueError, OSError) as exc:
                     st.error(str(exc))
@@ -552,11 +637,11 @@ def onboarding() -> None:
 
         nav1, nav2, nav3 = st.columns([1, 1, 4])
         with nav1:
-            if st.button("← Back", use_container_width=True):
+            if st.button("← Back", width="stretch"):
                 st.session_state.onboarding_step = 1
                 st.rerun()
         with nav2:
-            if st.button("Next →", type="primary", use_container_width=True):
+            if st.button("Next →", type="primary", width="stretch"):
                 st.session_state.onboarding_step = 3
                 st.rerun()
         with nav3:
@@ -578,15 +663,15 @@ def onboarding() -> None:
 
         f1, f2, f3 = st.columns([1, 2, 3])
         with f1:
-            if st.button("← Back", use_container_width=True):
+            if st.button("← Back", width="stretch"):
                 st.session_state.onboarding_step = 2
                 st.rerun()
         with f2:
-            if st.button("Open Overview Dashboard", type="primary", use_container_width=True):
+            if st.button("Open Overview Dashboard", type="primary", width="stretch"):
                 st.session_state.onboarding_done = True
                 go_to("Overview")
         with f3:
-            if st.button("Go straight to File browser", use_container_width=True):
+            if st.button("Go straight to File browser", width="stretch"):
                 st.session_state.onboarding_done = True
                 go_to("File browser")
 
@@ -611,6 +696,42 @@ def overview() -> None:
     m3.metric("Folders approved", len(service.approved), border=True)
     m4.metric("Needs attention", int((df.status != "Ready").sum()) if not df.empty else 0, border=True)
 
+    st.subheader("Quick actions", icon=":material/bolt:")
+    with st.container(horizontal=True, horizontal_alignment="distribute"):
+        if st.button(
+            "Browse files",
+            icon=":material/folder_open:",
+            key="overview_browse",
+        ):
+            go_to("File browser")
+        if st.button(
+            "Organize files",
+            icon=":material/auto_fix_high:",
+            key="overview_organize",
+            disabled=df.empty,
+        ):
+            go_to("Organize")
+        if st.button(
+            "Find duplicates",
+            icon=":material/content_copy:",
+            key="overview_duplicates",
+            disabled=df.empty,
+        ):
+            go_to("Duplicates")
+
+    if st.session_state.last_scan_at:
+        st.badge(
+            f"Workspace updated {st.session_state.last_scan_at}",
+            icon=":material/check_circle:",
+            color="green",
+        )
+    else:
+        st.badge(
+            "No scan yet · approve a folder to get started",
+            icon=":material/info:",
+            color="blue",
+        )
+
     if not df.empty:
         # Feature 3 & 10: Quick category summary + Markdown report export
         summary_md = build_markdown_summary(df, service.approved)
@@ -631,7 +752,12 @@ def overview() -> None:
                     .size()
                     .rename(columns={"size": "files"})
                 )
-                st.bar_chart(cat_counts, x="category", y="files")
+                st.bar_chart(
+                    cat_counts,
+                    x="category",
+                    y="files",
+                    alt="Number of scanned files in each category.",
+                )
         with c2:
             with st.container(border=True):
                 st.subheader("Largest files")
@@ -640,8 +766,9 @@ def overview() -> None:
                 st.dataframe(
                     top[["name", "category", "readable_size", "path"]],
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                     column_config={"readable_size": "Size"},
+                    alt="The eight largest files in approved folders.",
                 )
 
 
@@ -698,19 +825,17 @@ def browser() -> None:
             icon = category_icon(str(row["category"]))
             ext = row["extension"] or "file"
             with cols[i % 3]:
-                st.markdown(
-                    f"""
-                    <div class="tl-file-card">
-                        <div class="tl-file-name">{icon} {row['name']}</div>
-                        <div class="tl-file-meta">
-                            <strong>{row['category']}</strong> · {ext} · {format_size(row['size'])}<br/>
-                            Modified: {format_timestamp(row['modified'])}<br/>
-                            Status: {row['status']}
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+                with st.container(border=True):
+                    st.text(f"{icon} {row['name']}")
+                    st.caption(
+                        f"{row['category']} · {ext} · {format_size(row['size'])}"
+                    )
+                    st.caption(f"Modified · {format_timestamp(row['modified'])}")
+                    status = str(row["status"])
+                    st.badge(
+                        status,
+                        color="green" if status == "Ready" else "orange",
+                    )
         if len(filtered) > 60:
             st.caption("Showing first 60 cards. Use search/filters or switch to Table view to inspect all rows.")
     else:
@@ -719,8 +844,9 @@ def browser() -> None:
         st.dataframe(
             table_df[["name", "category", "extension", "size_label", "status", "path"]],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             column_config={"size_label": "Size"},
+            alt="Files matching the current search and filter controls.",
         )
 
     # Feature 2: File Quick-Preview / Inspector Drawer
@@ -738,7 +864,11 @@ def browser() -> None:
             ic3.metric("Modified", format_timestamp(chosen_row["modified"]))
             ic4.metric("Status", str(chosen_row["status"]))
             st.code(str(chosen_row["path"]), language=None)
-            snippet = read_safe_preview(str(chosen_row["path"]))
+            try:
+                snippet = service.read_text_preview(str(chosen_row["path"]))
+            except PermissionError:
+                st.warning("Preview blocked because this file is no longer within an approved folder.")
+                snippet = None
             if snippet is not None:
                 st.text_area("Read-only text preview (first 4 KB)", snippet, height=180, disabled=True)
             else:
@@ -766,7 +896,7 @@ def organize() -> None:
         )
         sc1, sc2 = st.columns([1.5, 3.5])
         with sc1:
-            if st.button("Apply suggestion to controls", icon=":material/auto_fix_high:", use_container_width=True, disabled=not suggestion_text.strip()):
+            if st.button("Apply suggestion to controls", icon=":material/auto_fix_high:", width="stretch", disabled=not suggestion_text.strip()):
                 parsed = interpret_human_suggestion(suggestion_text, df, service.approved)
                 st.session_state.org_mode = parsed["mode"]
                 st.session_state.org_cat_filter = parsed["categories"]
@@ -819,7 +949,7 @@ def organize() -> None:
             for idx, root in enumerate(service.approved[:3]):
                 with pcols[idx]:
                     preset_dest = str(Path(root) / "Organized")
-                    if st.button(f"Use {Path(root).name}/Organized", key=f"dest-{root}", use_container_width=True):
+                    if st.button(f"Use {Path(root).name}/Organized", key=f"dest-{root}", width="stretch"):
                         st.session_state.org_dest = preset_dest
 
         destination = st.text_input(
@@ -868,7 +998,12 @@ def organize() -> None:
             if st.checkbox("Show only skipped or conflicted items"):
                 pdf = pdf[~pdf["status"].astype(str).str.lower().isin({"ready", "safe", "planned", "ok"})]
 
-        st.dataframe(pdf, hide_index=True, use_container_width=True)
+        st.dataframe(
+            pdf,
+            hide_index=True,
+            width="stretch",
+            alt="Proposed file moves or renames and their preview status.",
+        )
         confirm = st.checkbox(
             "I reviewed these destinations and want to apply only safe, non-overwriting changes."
         )
@@ -882,7 +1017,7 @@ def organize() -> None:
                 st.success(
                     f"Completed {result['completed']} changes; skipped {result['skipped']}; failed {result['failed']}."
                 )
-            st.session_state.records = service.scan()
+            scan_approved_folders()
             st.session_state.preview = []
 
 
@@ -919,7 +1054,12 @@ def duplicates() -> None:
         groups = dup
         cols = ["name", "path", "size", "modified"]
 
-    st.dataframe(groups[cols], hide_index=True, use_container_width=True)
+    st.dataframe(
+        groups[cols],
+        hide_index=True,
+        width="stretch",
+        alt="Files grouped as exact duplicates by matching full-file hashes.",
+    )
     st.caption(
         "TidyLocal never deletes duplicates automatically. Choose a file to keep, or move others to a review folder through Organize."
     )
@@ -938,7 +1078,12 @@ def storage() -> None:
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("Usage by category")
-        st.bar_chart(cat_df, x="category", y="size")
+        st.bar_chart(
+            cat_df,
+            x="category",
+            y="size",
+            alt="Storage usage by category, sorted from largest to smallest.",
+        )
         for _, row in cat_df.iterrows():
             pct = row["size"] / total_bytes
             st.progress(
@@ -960,8 +1105,9 @@ def storage() -> None:
         st.dataframe(
             top[["name", "readable_size", "path", "modified"]],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
             column_config={"readable_size": "Size"},
+            alt="Largest files at or above the selected size threshold.",
         )
 
     d1, d2 = st.columns(2)
@@ -971,7 +1117,7 @@ def storage() -> None:
             df.to_csv(index=False),
             "tidylocal-storage.csv",
             "text/csv",
-            use_container_width=True,
+            width="stretch",
         )
     with d2:
         st.download_button(
@@ -979,7 +1125,7 @@ def storage() -> None:
             df.to_json(orient="records", indent=2),
             "tidylocal-storage.json",
             "application/json",
-            use_container_width=True,
+            width="stretch",
         )
 
 
@@ -991,7 +1137,12 @@ def activity() -> None:
         return
     for event in history:
         with st.expander(f"{event['operation'].title()} · {event['time']}"):
-            st.dataframe(pd.DataFrame(event["changes"]), hide_index=True, use_container_width=True)
+            st.dataframe(
+                pd.DataFrame(event["changes"]),
+                hide_index=True,
+                width="stretch",
+                alt="File changes recorded for this activity event.",
+            )
             if st.button("Undo completed changes", key=f"undo-{event['id']}"):
                 result = service.undo(event["id"])
                 st.success(f"Undid {result['completed']} changes.")
@@ -1005,10 +1156,27 @@ def settings() -> None:
         ["Auto", "Light", "Dark"],
         default=st.session_state.theme_mode,
         key="settings_theme_mode",
+        on_change=update_theme_mode,
+        args=("settings_theme_mode",),
     )
-    if new_theme and new_theme != st.session_state.theme_mode:
-        st.session_state.theme_mode = new_theme
-        st.rerun()
+
+    st.subheader("OAuth environment")
+    oauth_status = oauth_field_status()
+    if all(oauth_status[name] for name in OAUTH_REQUIRED_FIELDS):
+        if oauth_enabled():
+            st.success("Required Google OIDC settings are present and sign-in is enabled.")
+        else:
+            st.success(
+                "Required OAuth settings are present. Set OAUTH_ENABLED=true in .env to enable sign-in."
+            )
+    else:
+        st.info(
+            "Add the required Google OIDC values to the local .env file beside the app. "
+            "Secret values are never displayed here."
+        )
+    with st.expander("OAuth field status"):
+        for name, is_set in oauth_status.items():
+            st.markdown(f"- `{name}`: {'configured' if is_set else 'not set'}")
 
     st.subheader("Permission model")
     st.write(

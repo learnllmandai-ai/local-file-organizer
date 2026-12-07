@@ -12,9 +12,17 @@ a = Analysis(
     datas=[
         (str(project / "streamlit_app.py"), "."),
         (str(project / "file_service.py"), "."),
+        (str(project / ".env.example"), "."),
         (str(project / ".streamlit"), ".streamlit"),
-    ] + collect_data_files("streamlit") + copy_metadata("streamlit"),
-    hiddenimports=collect_submodules("streamlit") + ["streamlit.web.bootstrap"],
+    ]
+    + collect_data_files("streamlit")
+    + copy_metadata("streamlit")
+    + copy_metadata("Authlib"),
+    hiddenimports=(
+        collect_submodules("streamlit")
+        + collect_submodules("authlib")
+        + ["streamlit.web.bootstrap"]
+    ),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

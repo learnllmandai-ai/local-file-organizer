@@ -1,64 +1,78 @@
-# TidyLocal — secure local file organizer
+# TidyLocal
 
-TidyLocal is a cross-platform Streamlit dashboard paired with a local Python file service. The browser is only the interface; `file_service.py` owns all filesystem access and requires explicit approved roots before scanning or changing anything.
+TidyLocal is a local-first file organizer with a Streamlit dashboard and a Python file service. It scans only folders you explicitly approve, previews changes before applying them, and keeps an activity log for undo. Files stay on your machine.
 
-The desktop launcher bundles the dashboard and local file service into one app process. It binds only to `127.0.0.1`, opens a browser window automatically, and does not expose files to the internet.
+## Features
 
-## What is implemented
+- Approve folders before scanning; path validation blocks access outside approved roots.
+- Search, filter, sort, and browse files as cards or a table, with a read-only text preview for supported file types.
+- Review storage by category, find large files, and export CSV, JSON, or Markdown summaries.
+- Preview category moves and bulk renames before applying safe, non-overwriting changes.
+- Find exact duplicates using SHA-256 after narrowing candidates by size and extension.
+- Review local activity and undo completed moves or renames.
+- Choose a light or dark appearance and use quick actions to move between common tasks.
 
-- Explicit folder approval and approval-boundary path validation.
-- Local scanning with metadata, categories, search, filters, sorting, and summaries.
-- Categories for common media, documents, code, archives, applications, temporary files, and unknown files.
-- Dry-run previews for category moves and bulk renames.
-- Safe move/rename application with confirmation, no overwrite by default, and partial-failure reporting.
-- Duplicate detection using full SHA-256 hashes only after size/extension pre-filtering.
-- Storage insights with CSV/JSON export.
-- Local activity history and undo for completed moves/renames.
-- Privacy/settings view documenting the local-only model.
+## Run locally
 
-## Architecture and safety
+Python 3.10 or newer is recommended.
 
-The Streamlit UI is the web dashboard. `FileService` is the local companion service. Each filesystem path is resolved and checked against an approved root; symlinks are skipped; system roots are refused; discovered files are never executed; and file contents never leave the machine. JSON is used for the portable prototype activity log.
-
-This is a safe working prototype, not an installed desktop product. Native OS folder pickers, background scheduling, OS notifications, SQLite durability, and OS-specific permission prompts are future production work.
-
-## Run
-
-```bash
+```powershell
 python -m venv .venv
-# Windows: .venv\\Scripts\\activate
+# Windows:
+.venv\Scripts\Activate.ps1
 # macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-streamlit run streamlit_app.py
+python -m pip install -r requirements.txt
+python desktop_launcher.py
 ```
 
-Open the local URL shown by Streamlit. Start with a disposable test folder. Type its path, click **Approve folder**, then scan.
+The launcher opens TidyLocal in your browser. Approve a small test folder before scanning it.
 
-## Build the one-app desktop bundle
+## Google sign-in (optional)
 
-The repository includes a PyInstaller one-folder build. On Windows:
+In Google Cloud Console, configure the OAuth consent screen and create a **Web application** OAuth client. For local sign-in, register this exact authorized redirect URI:
+
+```text
+http://localhost:8501/oauth2callback
+```
+
+Copy `.env.example` to `.env` beside the app and fill in `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, and `OAUTH_COOKIE_SECRET`. Keep the Google metadata URL and `openid profile email` scopes, and set `OAUTH_ENABLED=true`. Generate a cookie secret locally with:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+When enabled, the app maps `.env` into a temporary Streamlit `[auth]` secrets file and removes it when the app process exits. It uses Streamlit's built-in `st.login`, `st.user`, and `st.logout`; OAuth authorization and token endpoints are discovered from `OAUTH_SERVER_METADATA_URL`. The older `OAUTH_AUTHORIZATION_URL` and `OAUTH_TOKEN_URL` entries, if present in an existing `.env`, are not used by Streamlit OIDC.
+
+When sign-in is enabled, the launcher uses the port in `OAUTH_REDIRECT_URI` and will stop with an error if that port is busy. The callback URL in Google Cloud, `.env`, and the running app must match exactly. For a packaged build, copy `.env.example` beside `TidyLocal.exe` and fill it in there. `.env` and other `.env.*` files are ignored by Git; do not share or commit them.
+
+Sign-in is optional. Leave `OAUTH_ENABLED=false` to run the local app without authentication. You can use either `python desktop_launcher.py` (which selects the callback port) or `streamlit run streamlit_app.py --server.port 8501`; if you choose a different port, update `OAUTH_REDIRECT_URI` and the Google client's authorized redirect URI to match.
+
+## Desktop bundle
+
+Build a one-folder bundle on Windows:
 
 ```powershell
 .\build_windows.ps1
 ```
 
-Then launch `dist\TidyLocal\TidyLocal.exe`. The launcher starts the embedded local dashboard and opens it in your browser. Build the same source separately on macOS or Linux using the included `TidyLocal.spec` and that platform's Python environment; PyInstaller builds are platform-specific.
+The script checks dependency-install and PyInstaller exit codes, uses a fresh temporary work directory, and verifies that the executable was produced. Launch `dist\TidyLocal\TidyLocal.exe`. Close a running bundle before rebuilding; if Windows or OneDrive still locks the old output, remove the generated `dist\TidyLocal` folder and retry. PyInstaller builds are platform-specific. GitHub Actions can build Windows, macOS, and Linux artifacts when a `v*` version tag is pushed.
 
-For all three operating systems, push a version tag such as `v0.1.0` to GitHub. The workflow in `.github/workflows/build-bundles.yml` builds Windows, macOS, and Linux artifacts in parallel and stores them as downloadable workflow artifacts.
+## Tests
 
-## Test
-
-```bash
-pytest -q
+```powershell
+python -m pytest -q
 ```
 
-Tests create temporary sample folders only. They do not touch system folders or real user files.
+The automated suite exercises folder approval and path boundaries, metadata scanning, symlink/exclusion behavior, hashing, move/rename previews and application, overwrite protection, history and undo, each dashboard page, onboarding and scanning flows, browser filters and previews, organizer actions, duplicate detection, storage exports, settings, OAuth secret masking, and the desktop launcher. Tests use temporary folders only; they do not scan or change personal files.
 
-## Known limitations
+GitHub Actions runs the same suite on Windows and Ubuntu for pushes and pull requests.
 
-- Folder selection currently uses a path field because Streamlit has no portable native directory picker.
-- The packaged desktop bundle is currently built with PyInstaller; signed installers and automatic updates are future work.
-- GitHub Actions artifacts are unsigned; users may see an operating-system warning until signed installers are added.
-- Scheduling, file watchers, desktop notifications, content previews, OS-specific permission dialogs, and database-backed multi-user persistence are not included.
-- Creation time uses the best available platform metadata; last-access time can be disabled or coarse-grained by the operating system.
-- The prototype is intentionally conservative: it does not delete files and does not overwrite existing destinations.
+## Safety and limitations
+
+The UI delegates file access to `file_service.py`. The service checks paths against approved roots, skips symlinks, refuses protected system roots, does not execute discovered files, and does not overwrite existing destinations. File contents are not uploaded.
+
+This is a local prototype, not an installed or signed desktop product. It does not provide a native OS folder picker, background scheduling, notifications, or automatic updates. Review every dry-run preview before applying changes.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

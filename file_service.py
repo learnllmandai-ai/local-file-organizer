@@ -26,6 +26,21 @@ CATEGORIES = {
     "Temporary files": {".tmp", ".temp", ".bak", ".crdownload", ".part"},
 }
 PROTECTED_NAMES = {"Windows", "Program Files", "Program Files (x86)", "System32", "/", "Library", "System"}
+TEXT_PREVIEW_EXTENSIONS = {
+    ".txt",
+    ".md",
+    ".json",
+    ".csv",
+    ".py",
+    ".log",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".html",
+    ".css",
+    ".js",
+}
 
 
 @dataclass
@@ -78,7 +93,10 @@ class FileService:
         self.excluded: set[Path] = set()
 
     def approve_folder(self, folder: str | Path) -> Path:
-        path = Path(folder).expanduser().resolve(strict=True)
+        folder_path = str(folder).strip()
+        if not folder_path:
+            raise ValueError("Enter a folder path before approving.")
+        path = Path(folder_path).expanduser().resolve(strict=True)
         if not path.is_dir():
             raise ValueError("Choose a folder, not a file.")
         if path.name in PROTECTED_NAMES or path == Path(path.anchor):
@@ -102,12 +120,13 @@ class FileService:
         raise PermissionError("This path is outside the folders you approved.")
 
     def _safe_path(self, candidate: str | Path, *, must_exist: bool = False) -> Path:
-        path = Path(candidate).expanduser().resolve(strict=False)
+        candidate_path = Path(candidate).expanduser()
+        if must_exist and candidate_path.is_symlink():
+            raise PermissionError("Symbolic links are skipped by default.")
+        path = candidate_path.resolve(strict=False)
         self._approved_root(path)
         if must_exist and not path.exists():
             raise FileNotFoundError(str(path))
-        if must_exist and path.is_symlink():
-            raise PermissionError("Symbolic links are skipped by default.")
         return path
 
     def scan(self, *, cancel_check=None) -> list[FileRecord]:
@@ -120,6 +139,8 @@ class FileService:
                     break
                 for name in files:
                     path = current_path / name
+                    if path.is_symlink():
+                        continue
                     try:
                         safe = self._safe_path(path, must_exist=True)
                         stat = safe.stat()
@@ -143,6 +164,21 @@ class FileService:
                     digest.update(block)
         return digest.hexdigest()
 
+    def read_text_preview(self, path: str | Path, max_bytes: int = 4096) -> str | None:
+        candidate = Path(path)
+        if candidate.suffix.lower() not in TEXT_PREVIEW_EXTENSIONS:
+            return None
+        if max_bytes < 0:
+            raise ValueError("Preview size cannot be negative.")
+        safe = self._safe_path(candidate, must_exist=True)
+        if not safe.is_file():
+            return None
+        try:
+            with safe.open("rb") as handle:
+                return handle.read(max_bytes).decode("utf-8", errors="replace")
+        except OSError:
+            return None
+
     def preview_move_by_category(self, records: Iterable[FileRecord], destination: str | Path) -> list[Change]:
         dest = self._safe_path(destination)
         changes: list[Change] = []
@@ -160,11 +196,23 @@ class FileService:
             source = self._safe_path(record.path, must_exist=True)
             stem = source.stem.replace(find, replace)
             new_name = f"{prefix}{stem}{suffix}{source.suffix}"
-            target = source.with_name(new_name)
-            error = None if new_name not in {"", ".", ".."} and not any(char in new_name for char in '<>:/\\|?*"') else "Invalid filename"
-            if target != source and target.exists():
+            invalid_name = (
+                new_name in {"", ".", ".."}
+                or any(char in new_name for char in '<>:/\\|?*"')
+            )
+            target = source if invalid_name else source.with_name(new_name)
+            if invalid_name:
+                error = "Invalid filename"
+            elif target == source:
+                error = "Name is unchanged"
+            elif target.exists():
                 error = "Conflict: destination already exists"
-            changes.append(Change(str(source), str(target), "Rename", error=error))
+            else:
+                error = None
+            status = "Skipped" if error else "Planned"
+            changes.append(
+                Change(str(source), str(target), "Rename", status=status, error=error)
+            )
         return changes
 
     def apply(self, changes: Iterable[Change], *, confirmed: bool = False, allow_overwrite: bool = False) -> dict:
@@ -177,8 +225,12 @@ class FileService:
                 dest = self._safe_path(change.destination)
                 self._approved_root(dest)
                 if change.error:
-                    change.status, change.error = "Skipped", change.error
-                    continue
+                    if allow_overwrite and change.error == "Conflict: destination already exists":
+                        change.error = None
+                        change.status = "Planned"
+                    else:
+                        change.status, change.error = "Skipped", change.error
+                        continue
                 if dest.exists() and not allow_overwrite:
                     change.status, change.error = "Skipped", "Destination exists; overwrite is disabled"
                     continue
