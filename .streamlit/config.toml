@@ -50,3 +50,6 @@ borderColor = "#CBD5E1"
 primaryColor = "#2563EB"
 codeBackgroundColor = "#E2E8F0"
 codeTextColor = "#0F172A"
+
+[client]
+toolbarMode = "minimal"

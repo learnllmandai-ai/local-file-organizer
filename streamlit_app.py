@@ -42,9 +42,37 @@ def enforce_oidc_login() -> None:
     if not oauth_enabled():
         return
 
+    def render_branding() -> None:
+        st.title("TidyLocal", icon=":material/folder_managed:")
+        st.header("A calmer way to organize your files")
+        st.write(
+            "TidyLocal helps you bring order to your local workspace while keeping "
+            "your files on this device."
+        )
+        with st.container(horizontal=True, gap="small"):
+            st.badge("Local-first", icon=":material/laptop:", color="green")
+            st.badge("Google sign-in", icon=":material/verified_user:", color="blue")
+        st.caption(
+            "Google verifies your identity; TidyLocal never asks for your Google password."
+        )
+
+    def render_auth_error(message: str) -> None:
+        st.space("large")
+        branding_column, error_column = st.columns(
+            [1.1, 0.9], gap="large", vertical_alignment="center"
+        )
+        with branding_column:
+            render_branding()
+        with error_column:
+            with st.container(border=True):
+                st.badge("Setup required", icon=":material/warning:", color="orange")
+                st.subheader("Sign-in needs attention")
+                st.error(message, icon=":material/error:")
+                st.caption("Update your local OAuth settings, then restart TidyLocal.")
+
     missing = missing_oauth_fields()
     if missing:
-        st.error(
+        render_auth_error(
             "Google sign-in is enabled, but these .env settings are missing: "
             + ", ".join(missing)
         )
@@ -53,13 +81,13 @@ def enforce_oidc_login() -> None:
     try:
         configure_streamlit_secrets()
     except ValueError as exc:
-        st.error(str(exc))
+        render_auth_error(str(exc))
         st.stop()
 
     redirect_target = oauth_redirect_target()
     running_port = st.get_option("server.port")
     if redirect_target and running_port != redirect_target[1]:
-        st.error(
+        render_auth_error(
             f"OAUTH_REDIRECT_URI uses port {redirect_target[1]}, but Streamlit is "
             f"running on port {running_port}. Start with `python desktop_launcher.py` "
             "or update the Google redirect URI and .env together."
@@ -69,17 +97,37 @@ def enforce_oidc_login() -> None:
     try:
         _ = st.secrets["auth"]
     except (FileNotFoundError, KeyError):
-        st.error(
+        render_auth_error(
             "Streamlit could not load the OIDC settings generated from .env. "
             "Check the OAuth values and restart TidyLocal."
         )
         st.stop()
 
     if not st.user.is_logged_in:
-        st.title("Sign in to TidyLocal")
-        st.write("Continue with your Google account to open your local workspace.")
-        if st.button("Continue with Google", type="primary", icon=":material/login:"):
-            st.login()
+        st.space("large")
+        branding_column, sign_in_column = st.columns(
+            [1.1, 0.9], gap="large", vertical_alignment="center"
+        )
+        with branding_column:
+            render_branding()
+        with sign_in_column:
+            with st.container(border=True):
+                st.badge("Welcome", icon=":material/waving_hand:", color="blue")
+                st.title("Sign in to TidyLocal")
+                st.write(
+                    "Continue with your Google account to open your local workspace."
+                )
+                if st.button(
+                    "Continue with Google",
+                    type="primary",
+                    icon=":material/login:",
+                    width="stretch",
+                ):
+                    with st.spinner("Connecting securely to Google..."):
+                        st.login()
+                st.caption(
+                    "You will be redirected to Google to verify your identity."
+                )
         st.stop()
 
     identity = st.user.get("email") or st.user.get("name") or "Google account"

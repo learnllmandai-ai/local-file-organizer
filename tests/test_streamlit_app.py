@@ -433,6 +433,7 @@ def test_enabled_oidc_stops_before_rendering_workspace_when_settings_are_incompl
     )
 
     assert any("Google sign-in is enabled" in item.value for item in app.error)
+    assert any("Sign-in needs attention" in item.value for item in app.subheader)
     assert not app.radio
 
 
@@ -453,7 +454,15 @@ def test_enabled_oidc_shows_google_login_when_settings_are_valid(workspace, monk
     )
 
     assert not app.exception
-    assert any("Sign in to TidyLocal" in item.value for item in app.title)
+    assert any(
+        "Sign in to TidyLocal" in item.value for item in app.title
+    )
+    assert any(
+        "A calmer way to organize your files" in item.value for item in app.header
+    )
     assert any(button.label == "Continue with Google" for button in app.button)
+    assert any(
+        "You will be redirected to Google" in item.value for item in app.caption
+    )
     assert not app.json
     assert not app.radio
