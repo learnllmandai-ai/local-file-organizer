@@ -183,6 +183,30 @@ def apply_theme_css(mode: str) -> None:
         .st-key-settings_theme_mode button p {{
             color: inherit;
         }}
+        .st-key-help_button button {{
+            border-radius: 999px;
+            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+            font-weight: 650;
+            padding-left: 1rem;
+            padding-right: 1rem;
+        }}
+        .st-key-help_button button:hover {{
+            transform: translateY(-1px);
+            box-shadow: 0 10px 28px rgba(15, 23, 42, 0.25);
+        }}
+        [data-testid="stBottom"] {{
+            background: transparent;
+        }}
+        [data-testid="stBottom"] > div {{
+            align-items: flex-end;
+        }}
+        .tl-help-intro {{
+            padding: 0.85rem 1rem;
+            border: 1px solid var(--tl-border);
+            border-radius: 12px;
+            background: var(--tl-surface);
+            margin-bottom: 1rem;
+        }}
         main h1, main h2, main h3, main h4, main p, main label {{
             color: var(--tl-text) !important;
         }}
@@ -498,6 +522,85 @@ with st.sidebar:
         if st.session_state.last_scan_at:
             st.caption(f"Last scan · {st.session_state.last_scan_at}")
         st.caption("100% local. Files never leave your computer.")
+
+
+# ---------------------------------------------------------------------------
+# Persistent help drawer
+# ---------------------------------------------------------------------------
+HELP_README_FALLBACK = """# TidyLocal
+
+TidyLocal is a local-first file organizer. It scans only folders you approve,
+previews changes before applying them, and keeps an activity log for undo.
+Files stay on your machine.
+
+## What you can do
+
+- Approve safe folders before scanning them.
+- Search, filter, sort, and preview supported text files.
+- Review storage by category and export CSV, JSON, or Markdown reports.
+- Preview category moves and bulk renames before applying them.
+- Find exact duplicates using SHA-256.
+- Review activity history and undo completed changes.
+- Switch between light and dark appearance modes.
+
+## Why use it?
+
+TidyLocal helps you understand and organize a busy folder while keeping every
+file operation visible, local, and reversible. It does not upload file
+contents, execute discovered files, or overwrite existing destinations by
+default.
+"""
+
+
+def help_readme() -> str:
+    """Return the project guide for the in-app help drawer."""
+    readme_path = Path(__file__).with_name("README.md")
+    try:
+        return readme_path.read_text(encoding="utf-8")
+    except OSError:
+        return HELP_README_FALLBACK
+
+
+@st.dialog(
+    "Help and capabilities",
+    width="large",
+    position="right",
+    icon=":material/help:",
+)
+def show_help() -> None:
+    st.markdown(
+        """
+        <div class="tl-help-intro">
+            <strong>Your local organizing guide</strong><br>
+            Learn what TidyLocal can do, why it is useful, and what could come next.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown(help_readme())
+    st.subheader("Suggested next steps", icon=":material/rocket_launch:")
+    st.markdown(
+        """
+        - **Smart rules:** save reusable organization rules for recurring folders.
+        - **Scheduled scans:** optionally scan approved folders on a schedule.
+        - **Safer duplicate cleanup:** add a review queue before removing duplicates.
+        - **Richer previews:** add image, PDF, and archive previews without uploading files.
+        - **Workspace profiles:** keep separate approved-folder setups for school, work, and personal files.
+        """
+    )
+
+
+def render_help_button() -> None:
+    """Render a keyboard-accessible help action pinned to the app bottom."""
+    with st.bottom:
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            if st.button(
+                "Help",
+                key="help_button",
+                icon=":material/help:",
+                type="secondary",
+            ):
+                show_help()
 
 
 # ---------------------------------------------------------------------------
@@ -1257,3 +1360,4 @@ PAGES = {
 }
 
 PAGES[st.session_state.page]()
+render_help_button()

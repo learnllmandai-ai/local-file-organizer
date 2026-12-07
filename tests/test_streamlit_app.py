@@ -61,6 +61,20 @@ def test_overview_quick_action_opens_file_browser(workspace):
     assert app.session_state["page"] == "File browser"
 
 
+def test_help_button_opens_readme_style_capabilities_drawer(workspace):
+    app = build_app(workspace, "Overview")
+
+    help_button = app.button(key="help_button")
+    assert help_button.label == "Help"
+    help_button.click().run()
+
+    assert not app.exception
+    drawer = app.get("dialog")
+    assert drawer
+    assert any("# TidyLocal" in item.value for item in app.markdown)
+    assert any("Suggested next steps" in item.value for item in app.subheader)
+
+
 @pytest.mark.parametrize("page", APP_PAGES)
 def test_every_app_page_renders_without_exception(workspace, page):
     app = build_app(workspace, page)
