@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +24,8 @@ st.session_state.setdefault("service", FileService())
 st.session_state.setdefault("records", [])
 st.session_state.setdefault("onboarding_done", False)
 st.session_state.setdefault("onboarding_step", 1)
+st.session_state.setdefault("theme_mode", "Auto")
+st.session_state.setdefault("human_suggestions", [])
 st.session_state.setdefault(
     "page",
     "Onboarding" if not st.session_state["onboarding_done"] else "Overview",
@@ -31,102 +34,140 @@ service: FileService = st.session_state.service
 
 
 # ---------------------------------------------------------------------------
-# Visual styling (adaptive for dark & light themes)
+# Feature 1: Display mode (Auto / Dark / Light) + adaptive styling
 # ---------------------------------------------------------------------------
-st.markdown(
-    """
-    <style>
-    .block-container {
-        padding-top: 1.6rem;
-        padding-bottom: 2.5rem;
-        max-width: 1280px;
-    }
-    .tl-hero {
-        padding: 1.5rem 1.75rem;
-        border-radius: 16px;
-        border: 1px solid rgba(128, 128, 128, 0.22);
-        background: linear-gradient(135deg, rgba(16, 185, 129, 0.10), rgba(59, 130, 246, 0.08));
-        margin-bottom: 1.25rem;
-    }
-    .tl-hero h1 {
-        margin: 0 0 0.35rem 0;
-        font-size: 1.85rem;
-        font-weight: 700;
-        letter-spacing: -0.02em;
-    }
-    .tl-hero p {
-        margin: 0;
-        opacity: 0.85;
-        font-size: 0.98rem;
-        line-height: 1.5;
-    }
-    .tl-pill {
-        display: inline-block;
-        padding: 0.2rem 0.65rem;
-        border-radius: 999px;
-        font-size: 0.76rem;
-        font-weight: 600;
-        border: 1px solid rgba(16, 185, 129, 0.35);
-        background: rgba(16, 185, 129, 0.12);
-        color: #10b981;
-        margin-bottom: 0.6rem;
-    }
-    .tl-card {
-        padding: 1rem 1.1rem;
-        border-radius: 12px;
-        border: 1px solid rgba(128, 128, 128, 0.20);
-        background: rgba(128, 128, 128, 0.05);
-        margin-bottom: 0.75rem;
-    }
-    .tl-file-card {
-        padding: 0.9rem 1rem;
-        border-radius: 12px;
-        border: 1px solid rgba(128, 128, 128, 0.20);
-        background: rgba(128, 128, 128, 0.04);
-        margin-bottom: 0.75rem;
-        min-height: 118px;
-    }
-    .tl-file-name {
-        font-weight: 600;
-        font-size: 0.95rem;
-        word-break: break-word;
-        margin-bottom: 0.25rem;
-    }
-    .tl-file-meta {
-        font-size: 0.8rem;
-        opacity: 0.75;
-        line-height: 1.4;
-    }
-    .tl-step-bar {
-        display: flex;
-        gap: 0.5rem;
-        margin-bottom: 1.25rem;
-    }
-    .tl-step-chip {
-        flex: 1;
-        text-align: center;
-        padding: 0.5rem 0.75rem;
-        border-radius: 10px;
-        font-size: 0.84rem;
-        font-weight: 600;
-        border: 1px solid rgba(128, 128, 128, 0.22);
-        background: rgba(128, 128, 128, 0.05);
-        opacity: 0.65;
-    }
-    .tl-step-chip.active {
-        border-color: rgba(16, 185, 129, 0.55);
-        background: rgba(16, 185, 129, 0.14);
-        opacity: 1;
-    }
-    .tl-step-chip.done {
-        border-color: rgba(59, 130, 246, 0.45);
-        background: rgba(59, 130, 246, 0.10);
-        opacity: 0.9;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+def apply_theme_css(mode: str) -> None:
+    if mode == "Dark":
+        theme_vars = """
+        --tl-bg: #0e1117;
+        --tl-surface: rgba(255, 255, 255, 0.04);
+        --tl-border: rgba(255, 255, 255, 0.14);
+        --tl-text: #f3f4f6;
+        --tl-muted: rgba(243, 244, 246, 0.72);
+        --tl-hero-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(59, 130, 246, 0.12));
+        """
+        app_bg = ".stApp { background-color: #0e1117; color: #f3f4f6; }"
+    elif mode == "Light":
+        theme_vars = """
+        --tl-bg: #f8fafc;
+        --tl-surface: rgba(15, 23, 42, 0.03);
+        --tl-border: rgba(15, 23, 42, 0.14);
+        --tl-text: #0f172a;
+        --tl-muted: rgba(15, 23, 42, 0.70);
+        --tl-hero-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(59, 130, 246, 0.10));
+        """
+        app_bg = ".stApp { background-color: #f8fafc; color: #0f172a; }"
+    else:
+        theme_vars = """
+        --tl-surface: rgba(128, 128, 128, 0.05);
+        --tl-border: rgba(128, 128, 128, 0.22);
+        --tl-text: inherit;
+        --tl-muted: inherit;
+        --tl-hero-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.10), rgba(59, 130, 246, 0.08));
+        """
+        app_bg = ""
+
+    st.markdown(
+        f"""
+        <style>
+        :root {{
+            {theme_vars}
+        }}
+        {app_bg}
+        .block-container {{
+            padding-top: 1.6rem;
+            padding-bottom: 2.5rem;
+            max-width: 1280px;
+        }}
+        .tl-hero {{
+            padding: 1.5rem 1.75rem;
+            border-radius: 16px;
+            border: 1px solid var(--tl-border);
+            background: var(--tl-hero-bg);
+            margin-bottom: 1.25rem;
+        }}
+        .tl-hero h1 {{
+            margin: 0 0 0.35rem 0;
+            font-size: 1.85rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }}
+        .tl-hero p {{
+            margin: 0;
+            opacity: 0.85;
+            font-size: 0.98rem;
+            line-height: 1.5;
+        }}
+        .tl-pill {{
+            display: inline-block;
+            padding: 0.2rem 0.65rem;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 600;
+            border: 1px solid rgba(16, 185, 129, 0.35);
+            background: rgba(16, 185, 129, 0.12);
+            color: #10b981;
+            margin-bottom: 0.6rem;
+        }}
+        .tl-card {{
+            padding: 1rem 1.1rem;
+            border-radius: 12px;
+            border: 1px solid var(--tl-border);
+            background: var(--tl-surface);
+            margin-bottom: 0.75rem;
+        }}
+        .tl-file-card {{
+            padding: 0.9rem 1rem;
+            border-radius: 12px;
+            border: 1px solid var(--tl-border);
+            background: var(--tl-surface);
+            margin-bottom: 0.75rem;
+            min-height: 118px;
+        }}
+        .tl-file-name {{
+            font-weight: 600;
+            font-size: 0.95rem;
+            word-break: break-word;
+            margin-bottom: 0.25rem;
+        }}
+        .tl-file-meta {{
+            font-size: 0.8rem;
+            opacity: 0.78;
+            line-height: 1.45;
+        }}
+        .tl-step-bar {{
+            display: flex;
+            gap: 0.5rem;
+            margin-bottom: 1.25rem;
+        }}
+        .tl-step-chip {{
+            flex: 1;
+            text-align: center;
+            padding: 0.5rem 0.75rem;
+            border-radius: 10px;
+            font-size: 0.84rem;
+            font-weight: 600;
+            border: 1px solid var(--tl-border);
+            background: var(--tl-surface);
+            opacity: 0.65;
+        }}
+        .tl-step-chip.active {{
+            border-color: rgba(16, 185, 129, 0.55);
+            background: rgba(16, 185, 129, 0.14);
+            opacity: 1;
+        }}
+        .tl-step-chip.done {{
+            border-color: rgba(59, 130, 246, 0.45);
+            background: rgba(59, 130, 246, 0.10);
+            opacity: 0.9;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+apply_theme_css(st.session_state.theme_mode)
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +184,22 @@ CATEGORY_ICONS = {
     "Presentations": "📽️",
     "Installers": "📦",
     "Other": "📁",
+}
+
+TEXT_PREVIEW_EXTS = {
+    ".txt",
+    ".md",
+    ".json",
+    ".csv",
+    ".py",
+    ".log",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".html",
+    ".css",
+    ".js",
 }
 
 
@@ -190,6 +247,106 @@ def records_df(records: list[FileRecord]) -> pd.DataFrame:
     return pd.DataFrame([r.__dict__ for r in records])
 
 
+def read_safe_preview(file_path: str, max_bytes: int = 4096) -> str | None:
+    p = Path(file_path)
+    if p.suffix.lower() not in TEXT_PREVIEW_EXTS or not p.is_file():
+        return None
+    try:
+        with p.open("r", encoding="utf-8", errors="replace") as fh:
+            return fh.read(max_bytes)
+    except OSError:
+        return None
+
+
+def build_markdown_summary(df: pd.DataFrame, approved_roots: list) -> str:
+    lines = [
+        "# TidyLocal Workspace Summary",
+        f"- **Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"- **Approved folders:** {len(approved_roots)}",
+        f"- **Total files scanned:** {len(df):,}",
+        f"- **Total storage reviewed:** {format_size(df['size'].sum()) if not df.empty else '0 B'}",
+        "",
+        "## Category Breakdown",
+    ]
+    if df.empty:
+        lines.append("- No files scanned yet.")
+    else:
+        grouped = df.groupby("category", as_index=False).agg(files=("name", "count"), bytes=("size", "sum"))
+        for _, row in grouped.sort_values("bytes", ascending=False).iterrows():
+            lines.append(f"- **{row['category']}**: {row['files']} files ({format_size(row['bytes'])})")
+    return "\n".join(lines)
+
+
+
+def interpret_human_suggestion(
+    suggestion: str, df: pd.DataFrame, approved_roots: list
+) -> dict:
+    """Parse a natural-language human organization suggestion into safe Organize defaults."""
+    raw = (suggestion or "").strip()
+    lower = raw.lower()
+    result = {
+        "mode": "Move by category",
+        "categories": [],
+        "destination": "",
+        "prefix": "",
+        "suffix": "",
+        "find": "",
+        "replace": "",
+        "summary": [],
+    }
+    if not raw:
+        return result
+
+    # Detect operation mode
+    if any(kw in lower for kw in ("rename", "prefix", "suffix", "replace")):
+        result["mode"] = "Bulk rename"
+        m_pre = re.search(r'prefix(?:\s+with)?\s+["\']?([\w.-]+)["\']?', raw, re.I)
+        if m_pre:
+            result["prefix"] = m_pre.group(1)
+        m_suf = re.search(r'suffix(?:\s+with)?\s+["\']?([\w.-]+)["\']?', raw, re.I)
+        if m_suf:
+            result["suffix"] = m_suf.group(1)
+        m_rep = re.search(r'replace\s+["\']?([^"\']+?)["\']?\s+with\s+["\']?([^"\']*?)["\']?(?:$|\s+in\b|,)', raw, re.I)
+        if m_rep:
+            result["find"] = m_rep.group(1).strip()
+            result["replace"] = m_rep.group(2).strip()
+        result["summary"].append("Mode: Bulk rename")
+
+    # Detect target categories mentioned in the suggestion
+    keyword_map = {
+        "Documents": ("document", "doc", "pdf", "invoice", "receipt", "report", "notes"),
+        "Images": ("image", "photo", "picture", "screenshot", "png", "jpg", "jpeg"),
+        "Audio": ("audio", "music", "song", "mp3", "wav", "podcast"),
+        "Video": ("video", "movie", "clip", "mp4", "mov"),
+        "Archives": ("archive", "zip", "tar", "rar", "compressed"),
+        "Code": ("code", "script", "python", "js", "source"),
+        "Spreadsheets": ("spreadsheet", "excel", "csv", "sheet", "xlsx"),
+        "Presentations": ("presentation", "slide", "ppt", "deck"),
+        "Installers": ("installer", "setup", "exe", "dmg", "pkg"),
+    }
+    available_cats = set(df["category"].astype(str).unique()) if not df.empty else set()
+    matched_cats = []
+    for cat, kws in keyword_map.items():
+        if cat in available_cats and any(kw in lower for kw in kws):
+            matched_cats.append(cat)
+    if matched_cats:
+        result["categories"] = matched_cats
+        result["summary"].append("Categories: " + ", ".join(matched_cats))
+
+    # Detect destination subfolder (e.g. "to Finance" or "into Organized/2026")
+    if result["mode"] == "Move by category" and approved_roots:
+        m_dest = re.search(r'(?:into|to)\s+(?:folder\s+)?["\']?([A-Za-z0-9_./\\-]+)["\']?', raw, re.I)
+        if m_dest:
+            folder_name = m_dest.group(1).strip().strip("/\\")
+            if folder_name.lower() not in {"category", "categories", "folder", "folders"}:
+                result["destination"] = str(Path(approved_roots[0]) / folder_name)
+                result["summary"].append(f"Destination: {result['destination']}")
+
+    if not result["summary"]:
+        result["summary"].append("Saved as human guidance note for manual review")
+    return result
+
+
 def go_to(page_name: str) -> None:
     st.session_state.page = page_name
     st.rerun()
@@ -229,6 +386,16 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
+    theme_choice = st.segmented_control(
+        "Display mode",
+        ["Auto", "Light", "Dark"],
+        default=st.session_state.theme_mode,
+        key="sidebar_theme_mode",
+    )
+    if theme_choice and theme_choice != st.session_state.theme_mode:
+        st.session_state.theme_mode = theme_choice
+        st.rerun()
+
     c_a, c_b = st.columns(2)
     c_a.metric("Approved", len(service.approved))
     c_b.metric("Indexed", len(st.session_state.records))
@@ -348,7 +515,9 @@ def onboarding() -> None:
 
     elif step == 2:
         st.subheader("Pick your first folder to inspect")
-        st.write("Choose a common folder below or paste a custom path (starting with a small test folder is recommended).")
+        st.write(
+            "Choose a common folder below or paste a custom path (starting with a small test folder is recommended)."
+        )
 
         home = Path.home()
         quick_candidates = [home / "Downloads", home / "Documents", home / "Desktop"]
@@ -443,6 +612,16 @@ def overview() -> None:
     m4.metric("Needs attention", int((df.status != "Ready").sum()) if not df.empty else 0, border=True)
 
     if not df.empty:
+        # Feature 3 & 10: Quick category summary + Markdown report export
+        summary_md = build_markdown_summary(df, service.approved)
+        st.download_button(
+            "Export workspace summary (.md)",
+            summary_md,
+            "tidylocal-summary.md",
+            "text/markdown",
+            icon=":material/description:",
+        )
+
         c1, c2 = st.columns(2)
         with c1:
             with st.container(border=True):
@@ -474,25 +653,42 @@ def browser() -> None:
         st.info("Scan an approved folder to see files here.")
         return
 
-    c1, c2, c3, c4 = st.columns([2, 2, 1.2, 1.2])
+    # Feature 3: Quick Category Filter Pills
+    cat_counts = df["category"].value_counts().to_dict()
+    pill_options = ["All"] + [f"{c}" for c in sorted(cat_counts.keys())]
+    selected_pill = st.segmented_control(
+        "Quick category filter",
+        pill_options,
+        default="All",
+        format_func=lambda c: f"All ({len(df)})" if c == "All" else f"{category_icon(c)} {c} ({cat_counts.get(c, 0)})",
+    )
+
+    c1, c2, c3, c4 = st.columns([2, 1.4, 1.2, 1.2])
     with c1:
         query = st.text_input("Search name, folder, or extension", key="query")
     with c2:
-        category = st.multiselect("Categories", sorted(df.category.unique()))
+        status_filter = st.multiselect("Status", sorted(df["status"].astype(str).unique()))
     with c3:
         sort_by = st.selectbox("Sort by", ["name", "size", "modified", "category"])
     with c4:
         view_mode = st.segmented_control("View", ["Cards", "Table"], default="Cards")
+
+    # Feature 4: Hidden files toggle
+    show_hidden = st.checkbox("Show hidden files", value=True)
 
     filtered = (
         df[df.astype(str).apply(lambda row: row.str.contains(query, case=False, na=False).any(), axis=1)]
         if query
         else df
     )
-    if category:
-        filtered = filtered[filtered.category.isin(category)]
-    filtered = filtered.sort_values(sort_by, ascending=(sort_by in {"name", "category"}))
+    if selected_pill and selected_pill != "All":
+        filtered = filtered[filtered["category"] == selected_pill]
+    if status_filter:
+        filtered = filtered[filtered["status"].astype(str).isin(status_filter)]
+    if not show_hidden and "hidden" in filtered.columns:
+        filtered = filtered[~filtered["hidden"].astype(bool)]
 
+    filtered = filtered.sort_values(sort_by, ascending=(sort_by in {"name", "category"}))
     st.caption(f"Showing {len(filtered):,} of {len(df):,} files · Total {format_size(filtered['size'].sum())}")
 
     if view_mode == "Cards":
@@ -527,6 +723,27 @@ def browser() -> None:
             column_config={"size_label": "Size"},
         )
 
+    # Feature 2: File Quick-Preview / Inspector Drawer
+    if not filtered.empty:
+        with st.expander("File inspector & safe text preview", expanded=False):
+            chosen_path = st.selectbox(
+                "Inspect file",
+                filtered["path"].tolist(),
+                format_func=lambda p: f"{Path(p).name} ({p})",
+            )
+            chosen_row = filtered[filtered["path"] == chosen_path].iloc[0]
+            ic1, ic2, ic3, ic4 = st.columns(4)
+            ic1.metric("Category", str(chosen_row["category"]))
+            ic2.metric("Size", format_size(chosen_row["size"]))
+            ic3.metric("Modified", format_timestamp(chosen_row["modified"]))
+            ic4.metric("Status", str(chosen_row["status"]))
+            st.code(str(chosen_row["path"]), language=None)
+            snippet = read_safe_preview(str(chosen_row["path"]))
+            if snippet is not None:
+                st.text_area("Read-only text preview (first 4 KB)", snippet, height=180, disabled=True)
+            else:
+                st.caption("Binary or unsupported extension for inline text preview.")
+
 
 def organize() -> None:
     st.title("Preview & organize")
@@ -539,18 +756,75 @@ def organize() -> None:
         st.info("Scan an approved folder first.")
         return
 
-    mode = st.segmented_control("Operation", ["Move by category", "Bulk rename"], default="Move by category")
+    with st.container(border=True):
+        st.subheader("Human organization suggestion")
+        suggestion_text = st.text_area(
+            "Tell TidyLocal how you'd like to organize this folder",
+            key="human_suggestion_input",
+            placeholder="Example: Move PDFs and invoices into Finance, or rename images with prefix 2026_",
+            height=80,
+        )
+        sc1, sc2 = st.columns([1.5, 3.5])
+        with sc1:
+            if st.button("Apply suggestion to controls", icon=":material/auto_fix_high:", use_container_width=True, disabled=not suggestion_text.strip()):
+                parsed = interpret_human_suggestion(suggestion_text, df, service.approved)
+                st.session_state.org_mode = parsed["mode"]
+                st.session_state.org_cat_filter = parsed["categories"]
+                if parsed["destination"]:
+                    st.session_state.org_dest = parsed["destination"]
+                if parsed["prefix"]:
+                    st.session_state.org_prefix = parsed["prefix"]
+                if parsed["suffix"]:
+                    st.session_state.org_suffix = parsed["suffix"]
+                if parsed["find"]:
+                    st.session_state.org_find = parsed["find"]
+                    st.session_state.replace_text = parsed["replace"]
+                st.session_state.human_suggestions.insert(0, {
+                    "note": suggestion_text.strip(),
+                    "interpreted": " · ".join(parsed["summary"]),
+                })
+                st.success("Applied suggestion: " + " · ".join(parsed["summary"]))
+        with sc2:
+            if st.session_state.human_suggestions:
+                latest = st.session_state.human_suggestions[0]
+                st.caption(f"Latest suggestion: {latest['note']} → {latest['interpreted']}")
+
+    mode = st.segmented_control(
+        "Operation",
+        ["Move by category", "Bulk rename"],
+        default=st.session_state.get("org_mode", "Move by category"),
+    )
+
+    # Feature 7: Bulk selection helpers
+    sel_col1, sel_col2 = st.columns([1.5, 2.5])
+    with sel_col1:
+        cat_filter = st.multiselect("Filter selectable files by category", sorted(df["category"].unique()), default=st.session_state.get("org_cat_filter", []))
+    pool_df = df[df["category"].isin(cat_filter)] if cat_filter else df
+    with sel_col2:
+        preset_mode = st.segmented_control("Quick select", ["First 20", "All matching"], default="First 20")
+
+    default_paths = pool_df.path.tolist() if preset_mode == "All matching" else pool_df.path.tolist()[:20]
     selected = st.multiselect(
         "Files to include",
-        df.path.tolist(),
-        default=df.path.tolist()[:20],
+        pool_df.path.tolist(),
+        default=default_paths,
         format_func=lambda p: Path(p).name,
     )
     selected_records = [r for r in st.session_state.records if r.path in selected]
 
     if mode == "Move by category":
+        # Feature 6: Custom destination presets from approved roots
+        if service.approved:
+            pcols = st.columns(min(len(service.approved), 3))
+            for idx, root in enumerate(service.approved[:3]):
+                with pcols[idx]:
+                    preset_dest = str(Path(root) / "Organized")
+                    if st.button(f"Use {Path(root).name}/Organized", key=f"dest-{root}", use_container_width=True):
+                        st.session_state.org_dest = preset_dest
+
         destination = st.text_input(
             "Approved destination folder",
+            key="org_dest",
             placeholder="Choose a destination inside an approved root",
         )
         if st.button("Build dry-run preview", type="primary", disabled=not selected or not destination):
@@ -561,11 +835,11 @@ def organize() -> None:
     else:
         c1, c2, c3 = st.columns(3)
         with c1:
-            prefix = st.text_input("Prefix")
+            prefix = st.text_input("Prefix", key="org_prefix")
         with c2:
-            suffix = st.text_input("Suffix")
+            suffix = st.text_input("Suffix", key="org_suffix")
         with c3:
-            find = st.text_input("Find")
+            find = st.text_input("Find", key="org_find")
         replace = st.text_input("Replace", key="replace_text")
         if st.button("Build rename preview", type="primary", disabled=not selected):
             try:
@@ -577,6 +851,23 @@ def organize() -> None:
     if preview:
         pdf = pd.DataFrame([c.__dict__ for c in preview])
         st.subheader("Dry-run preview")
+
+        # Feature 5: Dry-run preview summary metrics & conflict filter
+        pm1, pm2, pm3 = st.columns(3)
+        pm1.metric("Planned operations", len(pdf))
+        if "status" in pdf.columns:
+            safe_count = int(pdf["status"].astype(str).str.lower().isin({"ready", "safe", "planned", "ok"}).sum())
+            conflict_count = len(pdf) - safe_count
+        else:
+            safe_count = len(pdf)
+            conflict_count = 0
+        pm2.metric("Ready / safe", safe_count)
+        pm3.metric("Skipped / conflicts", conflict_count)
+
+        if "status" in pdf.columns and conflict_count > 0:
+            if st.checkbox("Show only skipped or conflicted items"):
+                pdf = pdf[~pdf["status"].astype(str).str.lower().isin({"ready", "safe", "planned", "ok"})]
+
         st.dataframe(pdf, hide_index=True, use_container_width=True)
         confirm = st.checkbox(
             "I reviewed these destinations and want to apply only safe, non-overwriting changes."
@@ -609,17 +900,25 @@ def duplicates() -> None:
 
     if st.button("Compare suspected duplicates", type="primary"):
         with st.spinner("Hashing only suspected files…"):
-            def hash_path(path: object) -> str:
-                if not isinstance(path, (str, Path)):
-                    raise TypeError(f"Expected a file path, got {type(path).__name__}")
-                return service.hash_file(path, partial=False)
-
-            suspects["hash"] = suspects.path.map(hash_path)
+            suspects["hash"] = suspects.path.map(lambda p: service.hash_file(p, partial=False))
         st.session_state.duplicates = suspects
 
     dup = st.session_state.get("duplicates", suspects)
-    groups = dup[dup.duplicated("hash", keep=False)] if "hash" in dup else dup
-    cols = ["name", "path", "size", "modified", "hash"] if "hash" in groups else ["name", "path", "size", "modified"]
+    if "hash" in dup:
+        groups = dup[dup.duplicated("hash", keep=False)].copy()
+        # Feature 8: Duplicate space-savings estimator
+        if not groups.empty:
+            group_sizes = groups.groupby("hash")["size"].agg(["count", "first"])
+            reclaimable = int(((group_sizes["count"] - 1) * group_sizes["first"]).sum())
+            dm1, dm2, dm3 = st.columns(3)
+            dm1.metric("Exact duplicate groups", len(group_sizes))
+            dm2.metric("Duplicate files", len(groups))
+            dm3.metric("Potential space savings", format_size(reclaimable))
+        cols = ["name", "path", "size", "modified", "hash"]
+    else:
+        groups = dup
+        cols = ["name", "path", "size", "modified"]
+
     st.dataframe(groups[cols], hide_index=True, use_container_width=True)
     st.caption(
         "TidyLocal never deletes duplicates automatically. Choose a file to keep, or move others to a review folder through Organize."
@@ -634,9 +933,7 @@ def storage() -> None:
         return
 
     total_bytes = max(int(df["size"].sum()), 1)
-    cat_df = df.groupby("category", as_index=False).agg(
-        size=("size", "sum")
-    ).sort_values(by="size", ascending=False)
+    cat_df = df.groupby("category", as_index=False)["size"].sum().sort_values("size", ascending=False)
 
     c1, c2 = st.columns(2)
     with c1:
@@ -644,18 +941,46 @@ def storage() -> None:
         st.bar_chart(cat_df, x="category", y="size")
         for _, row in cat_df.iterrows():
             pct = row["size"] / total_bytes
-            st.progress(min(max(pct, 0.0), 1.0), text=f"{category_icon(row['category'])} {row['category']} — {format_size(row['size'])} ({pct * 100:.1f}%)")
+            st.progress(
+                min(max(pct, 0.0), 1.0),
+                text=f"{category_icon(row['category'])} {row['category']} — {format_size(row['size'])} ({pct * 100:.1f}%)",
+            )
     with c2:
+        # Feature 9: Minimum size filter & large/stale file finder
         st.subheader("Largest files")
-        top = df.nlargest(15, "size")[["name", "path", "size", "modified"]].copy()
+        min_mb = st.select_slider(
+            "Minimum file size",
+            options=[0, 1, 10, 50, 100],
+            value=0,
+            format_func=lambda v: "All sizes" if v == 0 else f"≥ {v} MB",
+        )
+        large_df = df[df["size"] >= min_mb * 1024 * 1024]
+        top = large_df.nlargest(15, "size")[["name", "path", "size", "modified"]].copy()
         top["readable_size"] = top["size"].map(format_size)
-        st.dataframe(top[["name", "readable_size", "path", "modified"]], hide_index=True, use_container_width=True, column_config={"readable_size": "Size"})
+        st.dataframe(
+            top[["name", "readable_size", "path", "modified"]],
+            hide_index=True,
+            use_container_width=True,
+            column_config={"readable_size": "Size"},
+        )
 
     d1, d2 = st.columns(2)
     with d1:
-        st.download_button("Export CSV report", df.to_csv(index=False), "tidylocal-storage.csv", "text/csv", use_container_width=True)
+        st.download_button(
+            "Export CSV report",
+            df.to_csv(index=False),
+            "tidylocal-storage.csv",
+            "text/csv",
+            use_container_width=True,
+        )
     with d2:
-        st.download_button("Export JSON report", df.to_json(orient="records", indent=2), "tidylocal-storage.json", "application/json", use_container_width=True)
+        st.download_button(
+            "Export JSON report",
+            df.to_json(orient="records", indent=2),
+            "tidylocal-storage.json",
+            "application/json",
+            use_container_width=True,
+        )
 
 
 def activity() -> None:
@@ -674,6 +999,17 @@ def activity() -> None:
 
 def settings() -> None:
     st.title("Settings and privacy")
+    st.subheader("Appearance")
+    new_theme = st.segmented_control(
+        "Display mode",
+        ["Auto", "Light", "Dark"],
+        default=st.session_state.theme_mode,
+        key="settings_theme_mode",
+    )
+    if new_theme and new_theme != st.session_state.theme_mode:
+        st.session_state.theme_mode = new_theme
+        st.rerun()
+
     st.subheader("Permission model")
     st.write(
         "TidyLocal only accesses folders listed below. It skips symbolic links, refuses system roots, prevents path traversal, and never executes discovered files."
