@@ -67,7 +67,7 @@ def enforce_oidc_login() -> None:
         st.stop()
 
     try:
-        st.secrets["auth"]
+        _ = st.secrets["auth"]
     except (FileNotFoundError, KeyError):
         st.error(
             "Streamlit could not load the OIDC settings generated from .env. "
@@ -457,7 +457,6 @@ def update_theme_mode(widget_key: str) -> None:
 # Sidebar
 # ---------------------------------------------------------------------------
 NAV_PAGES = [
-    "Onboarding",
     "Overview",
     "File browser",
     "Organize",
@@ -468,6 +467,12 @@ NAV_PAGES = [
 ]
 
 
+def navigate_from_sidebar() -> None:
+    selected_page = st.session_state.sidebar_navigation
+    if selected_page in NAV_PAGES:
+        st.session_state.page = selected_page
+
+
 with st.sidebar:
     with st.container(key="sidebar_panel"):
         st.markdown("### :material/folder_managed: TidyLocal")
@@ -475,20 +480,18 @@ with st.sidebar:
         st.divider()
         st.caption("WORKSPACE")
 
-        current_index = (
-            NAV_PAGES.index(st.session_state.page)
-            if st.session_state.page in NAV_PAGES
-            else 0
+        current_page = (
+            st.session_state.page if st.session_state.page in NAV_PAGES else None
         )
-        selected_page = st.radio(
+        st.session_state.sidebar_navigation = current_page
+        st.radio(
             "Navigate",
             NAV_PAGES,
-            index=current_index,
+            index=NAV_PAGES.index(current_page) if current_page is not None else None,
+            key="sidebar_navigation",
+            on_change=navigate_from_sidebar,
             label_visibility="collapsed",
         )
-        if selected_page != st.session_state.page:
-            st.session_state.page = selected_page
-            st.rerun()
 
         st.divider()
         st.badge("Dry-run protected", icon=":material/shield:", color="green")

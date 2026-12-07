@@ -66,7 +66,11 @@ def test_every_app_page_renders_without_exception(workspace, page):
     app = build_app(workspace, page)
 
     assert not app.exception
-    assert app.radio[0].value == page
+    if page == "Onboarding":
+        assert app.radio[0].value is None
+        assert "Onboarding" not in app.radio[0].options
+    else:
+        assert app.radio[0].value == page
 
 
 def test_overview_quick_actions_reflect_workspace_contents(workspace):
@@ -166,6 +170,8 @@ def test_file_preview_blocks_file_replaced_by_symlink(workspace, tmp_path):
 def test_onboarding_advances_and_can_skip_to_overview(workspace):
     app = build_app(workspace, "Onboarding", records=[])
 
+    assert "Onboarding" not in app.sidebar.radio[0].options
+    assert app.session_state["page"] == "Onboarding"
     assert any("Strict folder boundary" in element.value for element in app.markdown)
     click_button(app, "Get started →")
     assert app.session_state["onboarding_step"] == 2
@@ -173,6 +179,26 @@ def test_onboarding_advances_and_can_skip_to_overview(workspace):
     click_button(app, "Skip to Overview")
     assert app.session_state["page"] == "Overview"
     assert app.session_state["onboarding_done"] is True
+
+
+def test_onboarding_next_advances_to_ready_step(workspace):
+    app = build_app(workspace, "Onboarding", records=[])
+
+    click_button(app, "Get started →")
+    click_button(app, "Next →")
+
+    assert app.session_state["onboarding_step"] == 3
+    assert any(metric.label == "Approved folders" for metric in app.metric)
+    assert app.session_state["page"] == "Onboarding"
+
+
+def test_sidebar_can_navigate_away_from_hidden_onboarding_route(workspace):
+    app = build_app(workspace, "Onboarding", records=[])
+
+    app.sidebar.radio[0].set_value("Overview").run()
+
+    assert not app.exception
+    assert app.session_state["page"] == "Overview"
 
 
 @pytest.mark.parametrize(
@@ -415,4 +441,5 @@ def test_enabled_oidc_shows_google_login_when_settings_are_valid(workspace, monk
     assert not app.exception
     assert any("Sign in to TidyLocal" in item.value for item in app.title)
     assert any(button.label == "Continue with Google" for button in app.button)
+    assert not app.json
     assert not app.radio
