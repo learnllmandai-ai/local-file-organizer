@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import sys
 from datetime import datetime
@@ -13,11 +14,14 @@ from oauth_config import (
     OAUTH_ENV_FIELDS,
     OAUTH_REQUIRED_FIELDS,
     configure_streamlit_secrets,
+    deployment_mode,
     load_oauth_environment,
     missing_oauth_fields,
     oauth_enabled,
     oauth_redirect_target,
     oauth_field_status,
+    configured_admin_emails,
+    resolve_user_role,
 )
 
 
@@ -28,6 +32,7 @@ APP_DIR = (
 )
 ENV_FILE = APP_DIR / ".env"
 load_oauth_environment(ENV_FILE)
+WEB_MODE = deployment_mode() == "web"
 
 
 st.set_page_config(
@@ -39,20 +44,25 @@ st.set_page_config(
 
 
 def enforce_oidc_login() -> None:
-    if not oauth_enabled():
+    if not oauth_enabled() and not WEB_MODE:
         return
 
     def render_branding() -> None:
+        storage_location = "on this server" if WEB_MODE else "on this device"
         # Keep the heading compatible across the Streamlit versions used by
         # the desktop builds while retaining the branded Material icon.
         st.markdown("# :material/folder_managed: TidyLocal")
         st.header("A calmer way to organize your files")
         st.write(
-            "TidyLocal helps you bring order to your local workspace while keeping "
-            "your files on this device."
+            "TidyLocal helps you bring order to your workspace while keeping "
+            f"your files {storage_location}."
         )
         with st.container(horizontal=True, gap="small"):
-            st.badge("Local-first", icon=":material/laptop:", color="green")
+            st.badge(
+                "Web workspace" if WEB_MODE else "Local-first",
+                icon=":material/laptop:",
+                color="green",
+            )
             st.badge("Google sign-in", icon=":material/verified_user:", color="blue")
         st.caption(
             "Google verifies your identity; TidyLocal never asks for your Google password."
@@ -72,6 +82,11 @@ def enforce_oidc_login() -> None:
                 st.error(message, icon=":material/error:")
                 st.caption("Update your local OAuth settings, then restart TidyLocal.")
 
+    if WEB_MODE:
+        if not oauth_enabled():
+            render_auth_error("The web runtime requires OAUTH_ENABLED=true.")
+            st.stop()
+
     missing = missing_oauth_fields()
     if missing:
         render_auth_error(
@@ -88,7 +103,7 @@ def enforce_oidc_login() -> None:
 
     redirect_target = oauth_redirect_target()
     running_port = st.get_option("server.port")
-    if redirect_target and running_port != redirect_target[1]:
+    if not WEB_MODE and redirect_target and running_port != redirect_target[1]:
         render_auth_error(
             f"OAUTH_REDIRECT_URI uses port {redirect_target[1]}, but Streamlit is "
             f"running on port {running_port}. Start with `python desktop_launcher.py` "
@@ -105,6 +120,12 @@ def enforce_oidc_login() -> None:
         )
         st.stop()
 
+    try:
+        configured_admin_emails()
+    except ValueError as exc:
+        render_auth_error(str(exc))
+        st.stop()
+
     if not st.user.is_logged_in:
         st.space("large")
         branding_column, sign_in_column = st.columns(
@@ -117,7 +138,8 @@ def enforce_oidc_login() -> None:
                 st.badge("Welcome", icon=":material/waving_hand:", color="blue")
                 st.title("Sign in to TidyLocal")
                 st.write(
-                    "Continue with your Google account to open your local workspace."
+                    "Continue with your Google account to open "
+                    + ("the web workspace." if WEB_MODE else "your local workspace.")
                 )
                 if st.button(
                     "Continue with Google",
@@ -132,8 +154,24 @@ def enforce_oidc_login() -> None:
                 )
         st.stop()
 
-    identity = st.user.get("email") or st.user.get("name") or "Google account"
+    email_claim = st.user.get("email")
+    email = email_claim if isinstance(email_claim, str) else None
+    name_claim = st.user.get("name")
+    identity = email or (
+        name_claim if isinstance(name_claim, str) else "Google account"
+    )
+    if oauth_enabled():
+        role = resolve_user_role(
+            email,
+            st.user.get("email_verified"),
+        )
+        st.session_state["tidylocal_role"] = role
+        st.session_state["tidylocal_identity_email"] = (
+            email.strip().casefold() if email else None
+        )
     st.sidebar.caption(f"Signed in as {identity}")
+    if oauth_enabled():
+        st.sidebar.caption(f"Role: {st.session_state['tidylocal_role'].title()}")
     if st.sidebar.button("Sign out", key="oauth_sign_out"):
         st.logout()
 
@@ -143,7 +181,30 @@ enforce_oidc_login()
 # ---------------------------------------------------------------------------
 # Session state initialization
 # ---------------------------------------------------------------------------
-st.session_state.setdefault("service", FileService())
+def create_file_service() -> FileService:
+    can_manage_roots = (
+        not oauth_enabled()
+        or st.session_state.get("tidylocal_role") == "admin"
+    )
+    actor_email = st.session_state.get("tidylocal_identity_email")
+    if not WEB_MODE:
+        return FileService(
+            can_manage_roots=can_manage_roots,
+            actor_email=actor_email,
+        )
+    state_dir = os.environ.get("TIDYLOCAL_STATE_DIR", "").strip()
+    if not state_dir:
+        raise ValueError("Web mode requires a persistent TIDYLOCAL_STATE_DIR.")
+    return FileService(
+        state_dir,
+        persist_approvals=True,
+        can_manage_roots=can_manage_roots,
+        actor_email=actor_email,
+    )
+
+
+if "service" not in st.session_state:
+    st.session_state.service = create_file_service()
 st.session_state.setdefault("records", [])
 st.session_state.setdefault("onboarding_done", False)
 st.session_state.setdefault("onboarding_step", 1)
@@ -155,6 +216,14 @@ st.session_state.setdefault(
     "Onboarding" if not st.session_state["onboarding_done"] else "Overview",
 )
 service: FileService = st.session_state.service
+if oauth_enabled():
+    service.can_manage_roots = st.session_state.get("tidylocal_role") == "admin"
+    service.actor_email = st.session_state.get("tidylocal_identity_email")
+elif WEB_MODE:
+    service.can_manage_roots = False
+    service.refresh_approved()
+if WEB_MODE:
+    service.refresh_approved()
 
 
 # ---------------------------------------------------------------------------
@@ -539,6 +608,8 @@ NAV_PAGES = [
     "Activity",
     "Settings",
 ]
+if oauth_enabled() and st.session_state.get("tidylocal_role") == "admin":
+    NAV_PAGES.append("Administration")
 
 
 def navigate_from_sidebar() -> None:
@@ -550,7 +621,11 @@ def navigate_from_sidebar() -> None:
 with st.sidebar:
     with st.container(key="sidebar_panel"):
         st.markdown("### :material/folder_managed: TidyLocal")
-        st.caption("Local-first desktop file organizer")
+        st.caption(
+            "Google sign-in web workspace"
+            if WEB_MODE
+            else "Local-first desktop file organizer"
+        )
         st.divider()
         st.caption("WORKSPACE")
 
@@ -571,7 +646,11 @@ with st.sidebar:
         st.badge("Dry-run protected", icon=":material/shield:", color="green")
         if st.session_state.last_scan_at:
             st.caption(f"Last scan · {st.session_state.last_scan_at}")
-        st.caption("100% local. Files never leave your computer.")
+        st.caption(
+            "Files stay on this server."
+            if WEB_MODE
+            else "Files stay on this device."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -658,29 +737,32 @@ def render_help_button() -> None:
 def scan_panel() -> None:
     st.subheader("Approved folders")
     with st.container(border=True):
-        st.write(
-            "Add a folder to the scan boundary. TidyLocal only inspects folders you explicitly approve."
-        )
-        folder = st.text_input(
-            "Folder path (required)",
-            placeholder="C:\\Users\\you\\Documents or /Users/you/Documents",
-            key="folder_path",
-        )
-        st.caption("Enter a folder path to enable approval.")
         c1, c2 = st.columns(2)
         with c1:
-            if st.button(
-                "Approve folder",
-                type="primary",
-                icon=":material/add:",
-                disabled=not folder.strip(),
-                width="stretch",
-            ):
-                try:
-                    approved = service.approve_folder(folder)
-                    st.success(f"Approved {approved}")
-                except (ValueError, OSError) as exc:
-                    st.error(str(exc))
+            if not service.can_manage_roots:
+                st.info("Ask a workspace administrator to approve folders.")
+            else:
+                st.write(
+                    "Add a folder to the scan boundary. TidyLocal only inspects folders you explicitly approve."
+                )
+                folder = st.text_input(
+                    "Folder path (required)",
+                    placeholder="C:\\Users\\you\\Documents or /Users/you/Documents",
+                    key="folder_path",
+                )
+                st.caption("Enter a folder path to enable approval.")
+                if st.button(
+                    "Approve folder",
+                    type="primary",
+                    icon=":material/add:",
+                    disabled=not folder.strip(),
+                    width="stretch",
+                ):
+                    try:
+                        approved = service.approve_folder(folder)
+                        st.success(f"Approved {approved}")
+                    except (ValueError, OSError, PermissionError) as exc:
+                        st.error(str(exc))
         with c2:
             if st.button(
                 "Scan approved folders",
@@ -804,7 +886,9 @@ def onboarding() -> None:
 
         a1, a2 = st.columns(2)
         with a1:
-            if st.button(
+            if not service.can_manage_roots:
+                st.info("Ask a workspace administrator to approve folders.")
+            elif st.button(
                 "Approve & Scan Folder",
                 type="primary",
                 icon=":material/search:",
@@ -1330,9 +1414,62 @@ def activity() -> None:
                 width="stretch",
                 alt="File changes recorded for this activity event.",
             )
-            if st.button("Undo completed changes", key=f"undo-{event['id']}"):
-                result = service.undo(event["id"])
-                st.success(f"Undid {result['completed']} changes.")
+            can_undo = (
+                not oauth_enabled()
+                or service.can_manage_roots
+                or event.get("actor")
+                == st.session_state.get("tidylocal_identity_email")
+            )
+            if can_undo:
+                if st.button("Undo completed changes", key=f"undo-{event['id']}"):
+                    result = service.undo(event["id"])
+                    st.success(f"Undid {result['completed']} changes.")
+            else:
+                st.caption("Only an administrator or the person who made these changes can undo them.")
+
+
+def administration() -> None:
+    if not oauth_enabled() or not service.can_manage_roots:
+        st.error("This page is available only to TidyLocal administrators.")
+        st.stop()
+
+    st.title("Workspace administration")
+    st.info(
+        "Verified addresses in OAUTH_ADMIN_EMAILS receive the admin role. Other "
+        "Google accounts that sign in receive the user role. To restrict who can "
+        "sign in at all, apply an additional access policy at your identity provider "
+        "or reverse proxy."
+    )
+
+    st.subheader("Approved folders")
+    folder = st.text_input(
+        "Host folder path",
+        placeholder="/srv/tidylocal/workspace",
+        key="admin_folder_path",
+    )
+    if st.button(
+        "Approve folder",
+        type="primary",
+        icon=":material/add:",
+        disabled=not folder.strip(),
+        width="stretch",
+    ):
+        try:
+            approved = service.approve_folder(folder)
+            st.success(f"Approved {approved}")
+            st.rerun()
+        except (ValueError, OSError) as exc:
+            st.error(str(exc))
+
+    if service.approved:
+        for root in service.approved:
+            root_column, action_column = st.columns([4, 1])
+            root_column.code(str(root))
+            if action_column.button("Remove", key=f"admin-remove-{root}"):
+                service.remove_approval(root)
+                st.rerun()
+    else:
+        st.info("No folders are approved yet.")
 
 
 def settings() -> None:
@@ -1376,9 +1513,13 @@ def settings() -> None:
     )
     for root in service.approved:
         st.code(str(root))
-        if st.button("Remove approval", key=f"remove-{root}"):
+        if service.can_manage_roots and st.button(
+            "Remove approval", key=f"remove-{root}"
+        ):
             service.remove_approval(root)
             st.rerun()
+    if not service.can_manage_roots:
+        st.caption("Only administrators can change approved folders.")
 
     st.subheader("Onboarding")
     if st.button("Restart onboarding walkthrough", icon=":material/replay:"):
@@ -1406,7 +1547,11 @@ PAGES = {
     "Storage insights": storage,
     "Activity": activity,
     "Settings": settings,
+    "Administration": administration,
 }
 
+if oauth_enabled() and st.session_state.get("tidylocal_role") != "admin":
+    if st.session_state.page == "Administration":
+        st.session_state.page = "Overview"
 PAGES[st.session_state.page]()
 render_help_button()

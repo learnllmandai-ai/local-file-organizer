@@ -11,3 +11,4 @@ dist/
 build_*/
 dist_*/
 *.spec.bak
+tidylocal-data/

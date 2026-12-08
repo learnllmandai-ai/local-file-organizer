@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -41,6 +42,7 @@ TEXT_PREVIEW_EXTENSIONS = {
     ".css",
     ".js",
 }
+_STATE_LOCK = threading.RLock()
 
 
 @dataclass
@@ -82,17 +84,81 @@ def category_for(path: Path) -> str:
 
 
 class FileService:
-    """Local-only service. Every filesystem method requires an approved root."""
+    """Local filesystem service. Every operation requires an approved root."""
 
-    def __init__(self, state_dir: str | Path | None = None):
-        self.state_dir = Path(state_dir or (Path.home() / ".secure-organizer"))
+    def __init__(
+        self,
+        state_dir: str | Path | None = None,
+        *,
+        persist_approvals: bool = False,
+        can_manage_roots: bool = True,
+        actor_email: str | None = None,
+    ):
+        self.state_dir = (
+            Path(state_dir).expanduser()
+            if state_dir
+            else Path.home() / ".secure-organizer"
+        )
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.history_path = self.state_dir / "activity.json"
         self.settings_path = self.state_dir / "settings.json"
         self.approved: list[Path] = []
         self.excluded: set[Path] = set()
+        self.persist_approvals = persist_approvals
+        self.can_manage_roots = can_manage_roots
+        self.actor_email = actor_email
+        self._settings_mtime: int | None = -1
+        self.refresh_approved()
+
+    def refresh_approved(self) -> None:
+        if not self.persist_approvals:
+            return
+        with _STATE_LOCK:
+            try:
+                modified = self.settings_path.stat().st_mtime_ns
+            except FileNotFoundError:
+                modified = None
+            if modified == self._settings_mtime:
+                return
+            self.approved = self._load_approved()
+            self._settings_mtime = modified
+
+    def _load_approved(self) -> list[Path]:
+        if not self.settings_path.exists():
+            return []
+        try:
+            settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Could not parse {self.settings_path}.") from exc
+        if not isinstance(settings, dict):
+            raise ValueError(f"Invalid settings format in {self.settings_path}.")
+        roots = settings.get("approved_roots", [])
+        if not isinstance(roots, list) or not all(isinstance(root, str) for root in roots):
+            raise ValueError(f"Invalid approved_roots setting in {self.settings_path}.")
+        approved: list[Path] = []
+        for root in roots:
+            path = Path(root).expanduser().resolve(strict=False)
+            if path.name in PROTECTED_NAMES or path == Path(path.anchor):
+                raise ValueError(f"Protected folder found in {self.settings_path}.")
+            if path not in approved:
+                approved.append(path)
+        return approved
+
+    def _save_approved(self, approved: list[Path]) -> None:
+        payload = {"approved_roots": [str(path) for path in approved]}
+        temporary_path = self.settings_path.with_name(
+            f"{self.settings_path.name}.{uuid.uuid4().hex}.tmp"
+        )
+        temporary_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        temporary_path.replace(self.settings_path)
+        self._settings_mtime = self.settings_path.stat().st_mtime_ns
+
+    def _require_root_admin(self) -> None:
+        if not self.can_manage_roots:
+            raise PermissionError("Only an administrator can manage approved folders.")
 
     def approve_folder(self, folder: str | Path) -> Path:
+        self._require_root_admin()
         folder_path = str(folder).strip()
         if not folder_path:
             raise ValueError("Enter a folder path before approving.")
@@ -101,15 +167,27 @@ class FileService:
             raise ValueError("Choose a folder, not a file.")
         if path.name in PROTECTED_NAMES or path == Path(path.anchor):
             raise ValueError("For safety, system roots and protected folders cannot be approved.")
-        if path not in self.approved:
-            self.approved.append(path)
+        with _STATE_LOCK:
+            self.refresh_approved()
+            if path not in self.approved:
+                updated = [*self.approved, path]
+                if self.persist_approvals:
+                    self._save_approved(updated)
+                self.approved = updated
         return path
 
     def remove_approval(self, folder: str | Path) -> None:
+        self._require_root_admin()
         path = Path(folder).expanduser().resolve()
-        self.approved = [item for item in self.approved if item != path]
+        with _STATE_LOCK:
+            self.refresh_approved()
+            updated = [item for item in self.approved if item != path]
+            if updated != self.approved and self.persist_approvals:
+                self._save_approved(updated)
+            self.approved = updated
 
     def _approved_root(self, candidate: str | Path) -> Path:
+        self.refresh_approved()
         path = Path(candidate).expanduser().resolve(strict=False)
         for root in self.approved:
             try:
@@ -130,6 +208,7 @@ class FileService:
         return path
 
     def scan(self, *, cancel_check=None) -> list[FileRecord]:
+        self.refresh_approved()
         records: list[FileRecord] = []
         for root in self.approved:
             for current, dirs, files in os.walk(root, followlinks=False):
@@ -243,12 +322,20 @@ class FileService:
             except (OSError, PermissionError, ValueError) as exc:
                 change.status, change.error = "Failed", str(exc)
         event = {"id": str(uuid.uuid4()), "time": datetime.now().astimezone().isoformat(timespec="seconds"), "operation": "file changes", "changes": [asdict(c) for c in changes], "confirmed": True}
-        history = self._load_history()
-        history.insert(0, event)
-        self.history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+        if self.actor_email:
+            event["actor"] = self.actor_email
+        with _STATE_LOCK:
+            history = self._load_history()
+            history.insert(0, event)
+            temporary_path = self.history_path.with_name(
+                f"{self.history_path.name}.{uuid.uuid4().hex}.tmp"
+            )
+            temporary_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+            temporary_path.replace(self.history_path)
         return {"event": event, "completed": len(applied), "failed": sum(c.status == "Failed" for c in changes), "skipped": sum(c.status == "Skipped" for c in changes)}
 
     def undo(self, event_id: str) -> dict:
+        self.refresh_approved()
         event = next((item for item in self._load_history() if item["id"] == event_id), None)
         if not event:
             raise KeyError("Activity entry not found.")

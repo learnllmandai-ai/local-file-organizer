@@ -10,6 +10,8 @@ from oauth_config import (
     oauth_configuration,
     oauth_field_status,
     oauth_redirect_target,
+    configured_admin_emails,
+    resolve_user_role,
 )
 
 
@@ -54,6 +56,45 @@ def test_oauth_configuration_maps_environment_to_streamlit_oidc():
     assert config["server_metadata_url"].startswith("https://")
     assert config["scope"] == "openid profile email"
     assert oauth_redirect_target(valid_oauth_environment()) == ("localhost", 8501)
+
+
+def test_web_mode_accepts_public_https_callback_and_rejects_plain_http():
+    environment = valid_oauth_environment()
+    environment.update(
+        TIDYLOCAL_MODE="web",
+        OAUTH_REDIRECT_URI="https://files.example.com/oauth2callback",
+    )
+
+    config = oauth_configuration(environment)
+    assert config is not None
+    assert config["redirect_uri"] == "https://files.example.com/oauth2callback"
+
+    environment["OAUTH_REDIRECT_URI"] = "http://files.example.com/oauth2callback"
+    with pytest.raises(ValueError, match="absolute HTTPS"):
+        oauth_configuration(environment)
+
+
+def test_admin_role_requires_verified_allowlisted_email_and_other_users_default():
+    environment = {"OAUTH_ADMIN_EMAILS": " Admin@Example.com, OWNER@example.com "}
+
+    assert resolve_user_role("admin@example.com", True, environment) == "admin"
+    assert resolve_user_role("admin@example.com", False, environment) == "user"
+    assert resolve_user_role("visitor@example.com", True, environment) == "user"
+    assert resolve_user_role(None, False, environment) == "user"
+
+
+def test_web_admin_email_configuration_is_validated():
+    assert configured_admin_emails(
+        {"OAUTH_ADMIN_EMAILS": "a@example.com, B@example.com"}
+    ) == {
+        "a@example.com",
+        "b@example.com",
+    }
+
+    with pytest.raises(ValueError, match="administrator"):
+        configured_admin_emails({"OAUTH_ADMIN_EMAILS": ""})
+    with pytest.raises(ValueError, match="Invalid email"):
+        configured_admin_emails({"OAUTH_ADMIN_EMAILS": "not-an-email"})
 
 
 def test_oauth_configuration_stays_disabled_unless_explicitly_enabled():

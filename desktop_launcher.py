@@ -6,6 +6,7 @@ No public server or remote file access is involved.
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
@@ -60,6 +61,7 @@ def main() -> None:
     if not app_path.exists():
         raise FileNotFoundError(f"Bundled dashboard not found: {app_path}")
     load_oauth_environment(app_dir / ".env")
+    os.environ["TIDYLOCAL_MODE"] = "desktop"
     oauth_config = oauth_configuration()
     redirect_target = oauth_redirect_target() if oauth_config else None
     if redirect_target:

@@ -49,3 +49,26 @@ def test_apply_requires_confirmation_and_supports_undo(tmp_path):
     undo = service.undo(result["event"]["id"])
     assert undo["completed"] == 2
     assert (root / "photo.jpg").exists()
+
+
+def test_persistent_approvals_are_shared_but_users_cannot_manage_roots(tmp_path):
+    _, root = build_service(tmp_path)
+    state_dir = tmp_path / "web-state"
+    admin = FileService(state_dir, persist_approvals=True)
+    admin.approve_folder(root)
+
+    user = FileService(
+        state_dir,
+        persist_approvals=True,
+        can_manage_roots=False,
+    )
+    assert user.approved == [root.resolve()]
+    assert {record.name for record in user.scan()} == {"photo.jpg", "notes.txt"}
+    with pytest.raises(PermissionError, match="administrator"):
+        user.approve_folder(root)
+    with pytest.raises(PermissionError, match="administrator"):
+        user.remove_approval(root)
+
+    admin.remove_approval(root)
+    assert user.scan() == []
+    assert user.approved == []

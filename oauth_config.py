@@ -1,8 +1,10 @@
 import json
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
@@ -18,8 +20,18 @@ OAUTH_ENV_FIELDS = (
     "OAUTH_COOKIE_SECRET",
     "OAUTH_SERVER_METADATA_URL",
     "OAUTH_SCOPES",
+    "OAUTH_ADMIN_EMAILS",
+    "TIDYLOCAL_WEB_REDIRECT_URI",
+    "TIDYLOCAL_STATE_DIR",
+    "TIDYLOCAL_MODE",
 )
-OAUTH_REQUIRED_FIELDS = OAUTH_ENV_FIELDS[1:-1]
+OAUTH_REQUIRED_FIELDS = (
+    "OAUTH_CLIENT_ID",
+    "OAUTH_CLIENT_SECRET",
+    "OAUTH_REDIRECT_URI",
+    "OAUTH_COOKIE_SECRET",
+    "OAUTH_SERVER_METADATA_URL",
+)
 
 
 def load_oauth_environment(env_file: Path) -> None:
@@ -33,6 +45,54 @@ def _environment(environment: Mapping[str, str] | None) -> Mapping[str, str]:
 def oauth_enabled(environment: Mapping[str, str] | None = None) -> bool:
     value = _environment(environment).get("OAUTH_ENABLED", "")
     return value.strip().casefold() in {"1", "true", "yes", "on"}
+
+
+def deployment_mode(environment: Mapping[str, str] | None = None) -> Literal["desktop", "web"]:
+    value = (
+        _environment(environment).get("TIDYLOCAL_MODE", "").strip().casefold()
+        or "desktop"
+    )
+    if value == "desktop":
+        return "desktop"
+    if value == "web":
+        return "web"
+    raise ValueError("TIDYLOCAL_MODE must be either 'desktop' or 'web'.")
+
+
+def _email_set(value: str) -> frozenset[str]:
+    addresses: set[str] = set()
+    for address in value.split(","):
+        normalized = address.strip().casefold()
+        if not normalized:
+            continue
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+", normalized):
+            raise ValueError(f"Invalid email address in access list: {address.strip()}")
+        addresses.add(normalized)
+    return frozenset(addresses)
+
+
+def configured_admin_emails(
+    environment: Mapping[str, str] | None = None,
+) -> frozenset[str]:
+    values = _environment(environment)
+    admins = _email_set(values.get("OAUTH_ADMIN_EMAILS", ""))
+    if not admins:
+        raise ValueError(
+            "OAuth-enabled mode requires at least one administrator in OAUTH_ADMIN_EMAILS."
+        )
+    return admins
+
+
+def resolve_user_role(
+    email: str | None,
+    email_verified: object,
+    environment: Mapping[str, str] | None = None,
+) -> Literal["admin", "user"]:
+    admins = configured_admin_emails(environment)
+    normalized_email = email.strip().casefold() if email else ""
+    if email_verified is True and normalized_email in admins:
+        return "admin"
+    return "user"
 
 
 def oauth_field_status(environment: Mapping[str, str] | None = None) -> dict[str, bool]:
@@ -59,25 +119,39 @@ def oauth_configuration(
             + ", ".join(missing)
         )
 
+    mode = deployment_mode(values)
     redirect_uri = values["OAUTH_REDIRECT_URI"].strip()
     parsed_redirect = urlsplit(redirect_uri)
     try:
         redirect_port = parsed_redirect.port
     except ValueError as exc:
         raise ValueError("OAUTH_REDIRECT_URI must contain a valid port.") from exc
-    if (
-        parsed_redirect.scheme != "http"
-        or parsed_redirect.hostname not in {"localhost", "127.0.0.1"}
-        or parsed_redirect.path != "/oauth2callback"
-        or not redirect_port
+    common_invalid = (
+        parsed_redirect.path != "/oauth2callback"
         or parsed_redirect.username is not None
         or parsed_redirect.password is not None
         or parsed_redirect.query
         or parsed_redirect.fragment
-    ):
+        or not parsed_redirect.hostname
+    )
+    if mode == "web":
+        invalid_redirect = (
+            parsed_redirect.scheme != "https"
+            or parsed_redirect.hostname in {"localhost", "127.0.0.1"}
+            or common_invalid
+        )
+        expected = "an absolute HTTPS URL ending in /oauth2callback"
+    else:
+        invalid_redirect = (
+            parsed_redirect.scheme != "http"
+            or parsed_redirect.hostname not in {"localhost", "127.0.0.1"}
+            or not redirect_port
+            or common_invalid
+        )
+        expected = "a local HTTP URL with an explicit port and /oauth2callback"
+    if invalid_redirect:
         raise ValueError(
-            "OAUTH_REDIRECT_URI must be a local URL with an explicit port and "
-            "the /oauth2callback path."
+            f"OAUTH_REDIRECT_URI must be {expected}."
         )
 
     metadata_url = values["OAUTH_SERVER_METADATA_URL"].strip()
@@ -110,7 +184,8 @@ def oauth_redirect_target(
     if config is None:
         return None
     parsed = urlsplit(config["redirect_uri"])
-    return parsed.hostname or "localhost", parsed.port or 8501
+    default_port = 443 if deployment_mode(environment) == "web" else 8501
+    return parsed.hostname or "localhost", parsed.port or default_port
 
 
 def _toml_string(value: str) -> str:

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import streamlit as st
+from streamlit import user_info
 from streamlit.testing.v1 import AppTest
 
 from oauth_config import OAUTH_ENV_FIELDS
@@ -50,6 +51,29 @@ def click_button(app: AppTest, label: str) -> None:
     button = next(button for button in app.button if button.label == label)
     button.click().run()
     assert not app.exception
+
+
+def configure_web_identity(monkeypatch, tmp_path, claims: dict[str, object]) -> None:
+    values = {
+        "OAUTH_ENABLED": "true",
+        "OAUTH_CLIENT_ID": "test-client",
+        "OAUTH_CLIENT_SECRET": "test-client-secret",
+        "OAUTH_REDIRECT_URI": "https://files.example.com/oauth2callback",
+        "OAUTH_COOKIE_SECRET": "c" * 40,
+        "OAUTH_SERVER_METADATA_URL": (
+            "https://accounts.google.com/.well-known/openid-configuration"
+        ),
+        "OAUTH_SCOPES": "openid profile email",
+        "OAUTH_ADMIN_EMAILS": "admin@example.com",
+        "TIDYLOCAL_WEB_REDIRECT_URI": (
+            "https://files.example.com/oauth2callback"
+        ),
+        "TIDYLOCAL_STATE_DIR": str(tmp_path / "web-state"),
+        "TIDYLOCAL_MODE": "web",
+    }
+    for name in OAUTH_ENV_FIELDS:
+        monkeypatch.setenv(name, values.get(name, ""))
+    monkeypatch.setattr(user_info, "_get_user_info", lambda: claims)
 
 
 def test_overview_quick_action_opens_file_browser(workspace):
@@ -448,6 +472,7 @@ def test_enabled_oidc_shows_google_login_when_settings_are_valid(workspace, monk
         "https://accounts.google.com/.well-known/openid-configuration",
     )
     monkeypatch.setenv("OAUTH_SCOPES", "openid profile email")
+    monkeypatch.setenv("OAUTH_ADMIN_EMAILS", "admin@example.com")
 
     app = build_app(
         workspace, "Overview", preserve_oauth_environment=True
@@ -466,3 +491,54 @@ def test_enabled_oidc_shows_google_login_when_settings_are_valid(workspace, monk
     )
     assert not app.json
     assert not app.radio
+
+
+def test_web_admin_identity_sees_admin_navigation_and_can_approve_folder(
+    workspace, monkeypatch, tmp_path
+):
+    claims = {
+        "is_logged_in": True,
+        "email": "ADMIN@example.com",
+        "email_verified": True,
+        "name": "Workspace Admin",
+    }
+    configure_web_identity(monkeypatch, tmp_path, claims)
+    app = build_app(
+        workspace,
+        "Administration",
+        preserve_oauth_environment=True,
+    )
+    assert "Administration" in app.radio[0].options
+    assert any("Workspace administration" in item.value for item in app.title)
+
+    new_root = tmp_path / "new-web-root"
+    new_root.mkdir()
+    app.text_input(key="admin_folder_path").set_value(str(new_root)).run()
+    click_button(app, "Approve folder")
+
+    service, _ = workspace
+    assert new_root.resolve() in service.approved
+
+
+def test_web_user_defaults_to_user_and_cannot_open_admin_page_or_approve(
+    workspace, monkeypatch, tmp_path
+):
+    claims = {
+        "is_logged_in": True,
+        "email": "user@example.com",
+        "email_verified": True,
+        "name": "Workspace User",
+    }
+    configure_web_identity(monkeypatch, tmp_path, claims)
+    app = build_app(
+        workspace,
+        "Administration",
+        preserve_oauth_environment=True,
+    )
+    assert "Administration" not in app.radio[0].options
+    assert app.session_state["page"] == "Overview"
+    assert any("Role: User" in item.value for item in app.caption)
+
+    service, root = workspace
+    with pytest.raises(PermissionError, match="administrator"):
+        service.approve_folder(root)
