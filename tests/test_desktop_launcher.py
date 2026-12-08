@@ -151,6 +151,7 @@ def test_main_uses_pyinstaller_contents_directory(monkeypatch, tmp_path):
 
 def test_main_uses_oauth_redirect_port(monkeypatch):
     calls = {}
+    startup_steps = []
     monkeypatch.setenv("OAUTH_ENABLED", "true")
     monkeypatch.setenv("OAUTH_CLIENT_ID", "test-client")
     monkeypatch.setenv("OAUTH_CLIENT_SECRET", "test-client-secret")
@@ -172,6 +173,10 @@ def test_main_uses_oauth_redirect_port(monkeypatch):
     def run_app(_app_path, _is_hello, _args, options):
         calls["options"] = options
 
+    def load_config(**kwargs):
+        startup_steps.append("load_config")
+        calls["loaded_options"] = kwargs["flag_options"]
+
     monkeypatch.setattr(
         desktop_launcher,
         "require_port_available",
@@ -179,14 +184,23 @@ def test_main_uses_oauth_redirect_port(monkeypatch):
     )
     monkeypatch.setattr(desktop_launcher.threading, "Timer", FakeTimer)
     monkeypatch.setattr(
-        desktop_launcher.bootstrap,
-        "load_config_options",
-        lambda **kwargs: calls.setdefault("loaded_options", kwargs["flag_options"]),
+        desktop_launcher.bootstrap, "load_config_options", load_config
     )
-    monkeypatch.setattr(desktop_launcher.bootstrap, "run", run_app)
+    monkeypatch.setattr(
+        desktop_launcher,
+        "configure_streamlit_secrets",
+        lambda: startup_steps.append("configure_secrets"),
+    )
+
+    def run_app_with_order(*args):
+        startup_steps.append("run")
+        run_app(*args)
+
+    monkeypatch.setattr(desktop_launcher.bootstrap, "run", run_app_with_order)
 
     desktop_launcher.main()
 
+    assert startup_steps == ["load_config", "configure_secrets", "run"]
     assert calls["port"] == 8501
     assert calls["options"]["server_port"] == 8501
     assert calls["loaded_options"] == calls["options"]

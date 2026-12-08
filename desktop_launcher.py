@@ -16,6 +16,7 @@ from streamlit import config as streamlit_config
 from streamlit.web import bootstrap
 
 from oauth_config import (
+    configure_streamlit_secrets,
     load_oauth_environment,
     oauth_configuration,
     oauth_redirect_target,
@@ -77,6 +78,8 @@ def main() -> None:
     }
     streamlit_config._main_script_path = str(app_path)
     bootstrap.load_config_options(flag_options=config_options)
+    if oauth_config:
+        configure_streamlit_secrets()
     bootstrap.run(str(app_path), False, [], config_options)
 
 

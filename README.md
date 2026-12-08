@@ -45,6 +45,8 @@ When enabled, the app maps `.env` into a temporary Streamlit `[auth]` secrets fi
 
 When sign-in is enabled, the launcher uses the port in `OAUTH_REDIRECT_URI` and will stop with an error if that port is busy. The callback URL in Google Cloud, `.env`, and the running app must match exactly. For a packaged build, copy `.env.example` beside `TidyLocal.exe` and fill it in there. `.env` and other `.env.*` files are ignored by Git; do not share or commit them.
 
+If Google shows `Error 401: invalid_client`, confirm that `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` were copied from the same active **Web application** OAuth client in Google Cloud, and that its authorized redirect URI exactly matches `OAUTH_REDIRECT_URI`. Do not share the client secret when asking for help.
+
 Sign-in is optional. Leave `OAUTH_ENABLED=false` to run the local app without authentication. You can use either `python desktop_launcher.py` (which selects the callback port) or `streamlit run streamlit_app.py --server.port 8501`; if you choose a different port, update `OAUTH_REDIRECT_URI` and the Google client's authorized redirect URI to match.
 
 ## Desktop bundle
