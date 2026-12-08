@@ -43,8 +43,8 @@ def enforce_oidc_login() -> None:
         return
 
     def render_branding() -> None:
-        # Keep the heading compatible with Streamlit 1.57+; title icons were
-        # added after the minimum supported version.
+        # Keep the heading compatible across the Streamlit versions used by
+        # the desktop builds while retaining the branded Material icon.
         st.markdown("# :material/folder_managed: TidyLocal")
         st.header("A calmer way to organize your files")
         st.write(
