@@ -43,7 +43,9 @@ def enforce_oidc_login() -> None:
         return
 
     def render_branding() -> None:
-        st.title("TidyLocal", icon=":material/folder_managed:")
+        # Keep the heading compatible with Streamlit 1.57+; title icons were
+        # added after the minimum supported version.
+        st.markdown("# :material/folder_managed: TidyLocal")
         st.header("A calmer way to organize your files")
         st.write(
             "TidyLocal helps you bring order to your local workspace while keeping "
@@ -612,7 +614,6 @@ def help_readme() -> str:
 @st.dialog(
     "Help and capabilities",
     width="large",
-    position="right",
     icon=":material/help:",
 )
 def show_help() -> None:
@@ -626,7 +627,7 @@ def show_help() -> None:
         unsafe_allow_html=True,
     )
     st.markdown(help_readme())
-    st.subheader("Suggested next steps", icon=":material/rocket_launch:")
+    st.subheader("Suggested next steps")
     st.markdown(
         """
         - **Smart rules:** save reusable organization rules for recurring folders.
@@ -882,7 +883,7 @@ def overview() -> None:
     m3.metric("Folders approved", len(service.approved), border=True)
     m4.metric("Needs attention", int((df.status != "Ready").sum()) if not df.empty else 0, border=True)
 
-    st.subheader("Quick actions", icon=":material/bolt:")
+    st.subheader("Quick actions")
     with st.container(horizontal=True, horizontal_alignment="distribute"):
         if st.button(
             "Browse files",
