@@ -21,6 +21,8 @@ from oauth_config import (
     oauth_redirect_target,
     oauth_field_status,
     configured_admin_emails,
+    configured_allowed_emails,
+    is_email_allowed,
     resolve_user_role,
 )
 
@@ -68,7 +70,10 @@ def enforce_oidc_login() -> None:
             "Google verifies your identity; TidyLocal never asks for your Google password."
         )
 
-    def render_auth_error(message: str) -> None:
+    def render_auth_error(
+        message: str,
+        caption: str = "Update your local OAuth settings, then restart TidyLocal.",
+    ) -> None:
         st.space("large")
         branding_column, error_column = st.columns(
             [1.1, 0.9], gap="large", vertical_alignment="center"
@@ -80,7 +85,7 @@ def enforce_oidc_login() -> None:
                 st.badge("Setup required", icon=":material/warning:", color="orange")
                 st.subheader("Sign-in needs attention")
                 st.error(message, icon=":material/error:")
-                st.caption("Update your local OAuth settings, then restart TidyLocal.")
+                st.caption(caption)
 
     if WEB_MODE:
         if not oauth_enabled():
@@ -125,6 +130,11 @@ def enforce_oidc_login() -> None:
     except ValueError as exc:
         render_auth_error(str(exc))
         st.stop()
+    try:
+        configured_allowed_emails()
+    except ValueError as exc:
+        render_auth_error(str(exc))
+        st.stop()
 
     if not st.user.is_logged_in:
         st.space("large")
@@ -160,6 +170,12 @@ def enforce_oidc_login() -> None:
     identity = email or (
         name_claim if isinstance(name_claim, str) else "Google account"
     )
+    if not is_email_allowed(email):
+        render_auth_error(
+            "This Google account is not on the TidyLocal sign-in allowlist.",
+            "Ask a TidyLocal administrator to add this email to OAUTH_ALLOWED_EMAILS.",
+        )
+        st.stop()
     if oauth_enabled():
         role = resolve_user_role(
             email,

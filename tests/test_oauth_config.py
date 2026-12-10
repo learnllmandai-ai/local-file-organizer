@@ -11,6 +11,8 @@ from oauth_config import (
     oauth_field_status,
     oauth_redirect_target,
     configured_admin_emails,
+    configured_allowed_emails,
+    is_email_allowed,
     resolve_user_role,
 )
 
@@ -95,6 +97,30 @@ def test_web_admin_email_configuration_is_validated():
         configured_admin_emails({"OAUTH_ADMIN_EMAILS": ""})
     with pytest.raises(ValueError, match="Invalid email"):
         configured_admin_emails({"OAUTH_ADMIN_EMAILS": "not-an-email"})
+
+
+def test_optional_allowed_email_policy_normalizes_and_denies_accounts():
+    environment = {
+        "OAUTH_ADMIN_EMAILS": " Admin@Example.com ",
+        "OAUTH_ALLOWED_EMAILS": " ALLOWED@Example.com, teammate@example.com ",
+    }
+
+    assert configured_allowed_emails(environment) == {
+        "allowed@example.com",
+        "teammate@example.com",
+    }
+    assert is_email_allowed("Allowed@Example.com", environment)
+    assert is_email_allowed("admin@example.com", environment)
+    assert not is_email_allowed("visitor@example.com", environment)
+
+    with pytest.raises(ValueError, match="Invalid email"):
+        configured_allowed_emails({"OAUTH_ALLOWED_EMAILS": "not-an-email"})
+
+
+def test_unset_allowed_email_policy_preserves_default_user_access():
+    environment = {"OAUTH_ADMIN_EMAILS": "admin@example.com"}
+
+    assert is_email_allowed("visitor@example.com", environment)
 
 
 def test_oauth_configuration_stays_disabled_unless_explicitly_enabled():

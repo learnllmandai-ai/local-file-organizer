@@ -13,6 +13,7 @@ from oauth_config import (
     load_oauth_environment,
     oauth_configuration,
     configured_admin_emails,
+    configured_allowed_emails,
 )
 
 
@@ -47,6 +48,7 @@ def main() -> None:
     if configuration is None:
         raise ValueError("Web mode requires OAUTH_ENABLED=true.")
     configured_admin_emails()
+    configured_allowed_emails()
 
     state_dir = os.environ.get("TIDYLOCAL_STATE_DIR", "").strip()
     if not state_dir:

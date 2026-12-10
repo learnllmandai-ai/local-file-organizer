@@ -21,6 +21,7 @@ OAUTH_ENV_FIELDS = (
     "OAUTH_SERVER_METADATA_URL",
     "OAUTH_SCOPES",
     "OAUTH_ADMIN_EMAILS",
+    "OAUTH_ALLOWED_EMAILS",
     "TIDYLOCAL_WEB_REDIRECT_URI",
     "TIDYLOCAL_STATE_DIR",
     "TIDYLOCAL_MODE",
@@ -81,6 +82,27 @@ def configured_admin_emails(
             "OAuth-enabled mode requires at least one administrator in OAUTH_ADMIN_EMAILS."
         )
     return admins
+
+
+def configured_allowed_emails(
+    environment: Mapping[str, str] | None = None,
+) -> frozenset[str]:
+    """Return the optional sign-in allowlist, normalized for comparison."""
+    values = _environment(environment)
+    return _email_set(values.get("OAUTH_ALLOWED_EMAILS", ""))
+
+
+def is_email_allowed(
+    email: str | None,
+    environment: Mapping[str, str] | None = None,
+) -> bool:
+    """Check optional sign-in access while always allowing configured admins."""
+    admins = configured_admin_emails(environment)
+    allowed = configured_allowed_emails(environment)
+    if not allowed:
+        return True
+    normalized_email = email.strip().casefold() if email else ""
+    return normalized_email in allowed or normalized_email in admins
 
 
 def resolve_user_role(

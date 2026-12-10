@@ -530,6 +530,7 @@ def test_web_user_defaults_to_user_and_cannot_open_admin_page_or_approve(
         "name": "Workspace User",
     }
     configure_web_identity(monkeypatch, tmp_path, claims)
+    monkeypatch.setenv("OAUTH_ALLOWED_EMAILS", "admin@example.com, USER@example.com")
     app = build_app(
         workspace,
         "Administration",
@@ -542,3 +543,25 @@ def test_web_user_defaults_to_user_and_cannot_open_admin_page_or_approve(
     service, root = workspace
     with pytest.raises(PermissionError, match="administrator"):
         service.approve_folder(root)
+
+
+def test_web_identity_outside_allowlist_is_denied_before_workspace_access(
+    workspace, monkeypatch, tmp_path
+):
+    claims = {
+        "is_logged_in": True,
+        "email": "visitor@example.com",
+        "email_verified": True,
+        "name": "Unlisted Visitor",
+    }
+    configure_web_identity(monkeypatch, tmp_path, claims)
+    monkeypatch.setenv("OAUTH_ALLOWED_EMAILS", "admin@example.com, user@example.com")
+
+    app = build_app(
+        workspace,
+        "Overview",
+        preserve_oauth_environment=True,
+    )
+
+    assert any("not on the TidyLocal sign-in allowlist" in item.value for item in app.error)
+    assert not app.radio

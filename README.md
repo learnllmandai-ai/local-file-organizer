@@ -47,7 +47,7 @@ When sign-in is enabled, the launcher uses the port in `OAUTH_REDIRECT_URI` and 
 
 If Google shows `Error 401: invalid_client`, confirm that `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` were copied from the same active **Web application** OAuth client in Google Cloud, and that its authorized redirect URI exactly matches `OAUTH_REDIRECT_URI`. Do not share the client secret when asking for help.
 
-Sign-in is optional. Leave `OAUTH_ENABLED=false` to run the local app without authentication; this preserves the single-user local behavior. When OAuth is enabled, set at least one verified administrator address in `OAUTH_ADMIN_EMAILS`. Matching addresses receive the admin role; other signed-in Google accounts receive the user role.
+Sign-in is optional. Leave `OAUTH_ENABLED=false` to run the local app without authentication; this preserves the single-user local behavior. When OAuth is enabled, set at least one verified administrator address in `OAUTH_ADMIN_EMAILS`. Matching addresses receive the admin role; other signed-in Google accounts receive the user role. For a public web deployment, optionally set `OAUTH_ALLOWED_EMAILS` to a comma-separated, case-insensitive list of accounts permitted to sign in. Admin addresses are implicitly allowed; listed non-admins remain users. Leave it empty to preserve the default where any Google account may sign in as a user.
 
 You can use either `python desktop_launcher.py` (which selects the callback port) or `streamlit run streamlit_app.py --server.port 8501`; if you choose a different port, update `OAUTH_REDIRECT_URI` and the Google client's authorized redirect URI to match.
 
@@ -57,7 +57,7 @@ The desktop bundle and web runtime use the same dashboard but have different lau
 
 The web runtime organizes files available to the always-on host computer or NAS. It cannot access files on a visitor's computer through the browser. Users share the host's approved folders; an architecture for per-device local agents or cloud uploads would be a separate feature.
 
-1. Copy `.env.example` to `.env` on the host. Configure the Google client credentials, set `OAUTH_ENABLED=true`, and set `OAUTH_ADMIN_EMAILS` to one or more comma-separated administrator email addresses. Matching is case-insensitive. An address receives the admin role only when Google's `email_verified` claim is true; every other signed-in Google account receives the user role.
+1. Copy `.env.example` to `.env` on the host. Configure the Google client credentials, set `OAUTH_ENABLED=true`, and set `OAUTH_ADMIN_EMAILS` to one or more comma-separated administrator email addresses. Matching is case-insensitive. An address receives the admin role only when Google's `email_verified` claim is true; every other allowed signed-in Google account receives the user role. To restrict public sign-in, set `OAUTH_ALLOWED_EMAILS`; configured admin addresses are implicitly allowed.
 2. Set `TIDYLOCAL_WEB_REDIRECT_URI` to the public HTTPS callback, for example `https://files.example.com/oauth2callback`. Keep `OAUTH_REDIRECT_URI` as the local desktop callback. Add **both** callback URLs to the authorized redirect URIs in Google Cloud.
 3. Set `TIDYLOCAL_STATE_DIR` to a persistent, writable directory on the host (for example `/var/lib/tidylocal`). It stores approved folders and activity history; include it in the host's backup plan. Set `TIDYLOCAL_WEB_PORT` if the default local port `8501` is unavailable.
 4. Point a DNS name you own to the host or tunnel, configure HTTPS, then run `python web_launcher.py`. The launcher requires a valid admin address and persistent state directory and only listens on loopback.
@@ -72,7 +72,7 @@ files.example.com {
 
 Replace `files.example.com` with your own hostname. If the host is behind a home router or NAT, use a properly secured tunnel or configure networking with care. Keep the web process running for the URL to remain available.
 
-**Access warning:** any Google account that can reach the sign-in page can use TidyLocal as a user; `OAUTH_ADMIN_EMAILS` grants admin privileges, it does not restrict sign-in. Users can organize files in the host's approved folders. Before exposing the site publicly, configure an additional identity-provider or reverse-proxy access policy if only selected people should be able to sign in.
+**Access warning:** when `OAUTH_ALLOWED_EMAILS` is empty, any Google account that can reach the sign-in page can use TidyLocal as a user; `OAUTH_ADMIN_EMAILS` grants admin privileges but does not restrict sign-in. When the allowlist is configured, only listed accounts and configured admins can sign in. Users can organize files in the host's approved folders. Use the allowlist together with HTTPS and a secured reverse proxy or tunnel before exposing the site publicly.
 
 ## Desktop bundle
 
